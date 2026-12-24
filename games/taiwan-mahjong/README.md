@@ -12,6 +12,7 @@ Rules and house-rule choices: [docs/rules.md](docs/rules.md) (the same text the 
 node lan.mjs            # this computer only: http://localhost:8790
 node lan.mjs --lan      # also other devices on the same network; prints the links
 PORT=8791 node lan.mjs  # another port
+node stamp.mjs          # before handing a build over: new datecode in client/build.js (commit it)
 node offline.mjs        # builds dist/mahjong-solo.html: one file, you and three AI seats, no server
 ```
 
@@ -44,6 +45,7 @@ node e2e/android.mjs   # one more player from an Android emulator's Chrome (see 
 node e2e/solo.mjs      # builds the single file and plays two hands from disk with the network off
 node e2e/seating.mjs   # the seating log: link copied, phone joins, tab closed, back, Ctrl+C
 node e2e/clock.mjs     # time limit and sounds: screenshots, the pre-1.1 page, a recording (needs ffmpeg)
+node e2e/version.mjs   # the version label: shown before a hand in all three ways of serving, not during
 node e2e/layout.mjs    # the most crowded tables at 960x600 and 1440x900: all on screen, nothing overlapping
 ```
 

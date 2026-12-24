@@ -6,6 +6,7 @@
 //   ?room=CODE ── 入座 ──▶ table          (a saved token for this room skips 入座)
 
 import { tileSvg, tileName, SIDES, SIDE_ZH, seatAt, riverTiles, newestDiscardSeat, soundSamples, newSounds } from "./tiles.js";
+import { VERSION, BUILD } from "./build.js";
 
 const app = document.getElementById("app");
 const WIND = ["東", "南", "西", "北"];
@@ -380,6 +381,8 @@ const clockRing = (view, seat) => (view.clock?.turns.some((t) => t.seat === seat
 const nameField = () =>
   `<label class="field"><span>你的名字</span><input id="name" maxlength="12" autocomplete="nickname" placeholder="例如：阿明" value="${esc(state.name)}"></label>`;
 const errorLine = () => (state.error ? `<p class="error" role="alert">${esc(state.error)}</p>` : "");
+/** The version, on the screens where a table is opened or waited at; never during a hand. */
+const buildLabel = `<p class="build">v${VERSION} (${BUILD})</p>`;
 const noStakes = `<p class="fine">台灣十六張麻將。沒有賭注：台數只是數字，不換成錢、點數或排名。</p>`;
 
 function home() {
@@ -390,7 +393,7 @@ function home() {
       <form data-submit="create">${nameField()}${state.choices.length ? limitPicker(state.choices, state.seconds, true) : ""}<button class="primary" data-act="create" type="submit">開始</button></form>
       ${errorLine()}${noStakes}
       <p><button class="link" data-act="rules" type="button">看規則</button></p>
-    </section>${overlay()}`;
+    </section>${buildLabel}${overlay()}`;
   }
   return `<section class="card">
     <h1>麻將房間</h1>
@@ -403,7 +406,7 @@ function home() {
     </form>
     ${errorLine()}${noStakes}
     <p><button class="link" data-act="rules" type="button">看規則</button></p>
-  </section>${overlay()}`;
+  </section>${buildLabel}${overlay()}`;
 }
 
 function joinScreen() {
@@ -413,7 +416,7 @@ function joinScreen() {
     <form data-submit="join">${nameField()}<button class="primary" data-act="join" type="submit">入座</button></form>
     ${errorLine()}${noStakes}
     <p><button class="link" data-act="rules" type="button">看規則</button> · <button class="link" data-act="home" type="button">自己開一個房間</button></p>
-  </section>${overlay()}`;
+  </section>${buildLabel}${overlay()}`;
 }
 
 /** The hand as shown: sorted, with the tile just drawn moved to the right end. */
@@ -597,7 +600,7 @@ function table() {
     <button data-act="rules" type="button">規則</button>
     <button data-act="sound" type="button" aria-pressed="${sound.on}">${sound.on ? L("聲音：開", "Sound: on") : L("聲音：關", "Sound: off")}</button>
   </header>`;
-  if (!game) return `${top}${errorLine()}${lobby(view)}${overlay()}`;
+  if (!game) return `${top}${errorLine()}${lobby(view)}${buildLabel}${overlay()}`;
   const you = view.you;
   return `${top}${errorLine()}
     <div class="felt">

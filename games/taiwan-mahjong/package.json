@@ -1,6 +1,6 @@
 {
   "name": "mahjong-web",
-  "version": "0.1.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Taiwanese 16-tile mahjong rooms in the browser. No stakes.",
@@ -11,7 +11,8 @@
   "scripts": {
     "start": "node lan.mjs",
     "test": "node --test",
-    "verify": "node verify.mjs"
+    "verify": "node verify.mjs",
+    "stamp": "node stamp.mjs"
   },
   "devDependencies": {
     "playwright": "^1.66.0"

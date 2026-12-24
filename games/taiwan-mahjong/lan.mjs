@@ -24,6 +24,7 @@ const FILES = {
   "/": ["client/index.html", "text/html; charset=utf-8"],
   "/app.js": ["client/app.js", "application/javascript; charset=utf-8"],
   "/tiles.js": ["client/tiles.js", "application/javascript; charset=utf-8"],
+  "/build.js": ["client/build.js", "application/javascript; charset=utf-8"],
   "/style.css": ["client/style.css", "text/css; charset=utf-8"],
   "/rules.md": ["docs/rules.md", "text/markdown; charset=utf-8"],
 };

@@ -210,7 +210,7 @@ test("log: one entry per step, holding the room, the seat, the event, the time a
   const entries = [];
   t.store.log = (entry) => entries.push(entry);
   const start = clock;
-  const host = await t.run({ op: "create", name: "朱先生", seed: "log-test", pace: 0 }, MAC_CHROME);
+  const host = await t.run({ op: "create", name: "桌主阿南", seed: "log-test", pace: 0 }, MAC_CHROME);
   // The host's page keeps asking, as an open page does, while the seconds go by.
   const pass = async (seconds) => {
     for (let i = 0; i < seconds; i += 1) {
@@ -246,7 +246,7 @@ test("log: one entry per step, holding the room, the seat, the event, the time a
     assert.equal(entry.room, host.code);
   }
   const text = JSON.stringify(entries);
-  for (const secret of ["朱先生", "手機上的我", host.token, friend.token, "Mozilla", "iPhone OS", "18_5", "Mac OS X", "127.0.0.1"]) {
+  for (const secret of ["桌主阿南", "手機上的我", host.token, friend.token, "Mozilla", "iPhone OS", "18_5", "Mac OS X", "127.0.0.1"]) {
     assert.equal(text.includes(secret), false, `the log must not hold ${secret}`);
   }
 });

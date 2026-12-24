@@ -13,7 +13,7 @@ const root = new URL("./", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
 
 // Dependency order: a module only imports from the ones above it. The page comes last.
-const MODULES = ["engine/tiles.js", "engine/rng.js", "engine/win.js", "engine/tai.js", "engine/game.js", "ai/shanten.js", "ai/defence.js", "ai/player.js", "room.mjs", "client/tiles.js", "client/app.js"];
+const MODULES = ["engine/tiles.js", "engine/rng.js", "engine/win.js", "engine/tai.js", "engine/game.js", "ai/shanten.js", "ai/defence.js", "ai/player.js", "room.mjs", "client/tiles.js", "client/build.js", "client/app.js"];
 
 function wrap(path, done) {
   let code = read(path);
