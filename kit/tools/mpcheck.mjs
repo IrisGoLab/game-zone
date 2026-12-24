@@ -281,7 +281,7 @@ export async function multiplayerBrowserChecks({ gameDir, id, listing, engine = 
     for (let i = 1; i < n; i++) guests.push(await player(`${label}-guest${i}`, q(`ir_name=Guest${i}&ir_auto=join&ir_code=${code}${flags}`)));
     return { host, guests, everyone: [host, ...guests], code };
   }
-  const allPlaying = (r) => until(async () => (await Promise.all(r.everyone.map(st))).every((s) => s.phase === "playing"), 15000);
+  const allPlaying = (r) => until(async () => (await Promise.all(r.everyone.map(st))).every((s) => s.phase === "playing" || s.phase === "over"), 15000);      // "over" is a match that already ran: that is not a start problem
   const stats = (r) => Promise.all(r.everyone.map(st));
   // Waits until every page says the match is over. Returns "over", "no-end" (the game clock passed twice the dry run's length, plus 20 s, and
   // the match still did not end; why twice: the dry run and the browsers use different random inputs, and a game that ends on SCORE, not on
@@ -391,7 +391,7 @@ export async function multiplayerBrowserChecks({ gameDir, id, listing, engine = 
 
     // ---- 3. a room: join, a guest drops and comes back, focus lost changes nothing, play to the end ----
     {
-      const r = await room(N, { label: "A" });
+      const r = await room(N, { label: "A", play: false });          // nobody plays here: a one-round game must still be running when the guest drops and returns
       if (r) {
         const playing = await allPlaying(r);
         if (playing) await sleep(2500);
@@ -415,8 +415,10 @@ export async function multiplayerBrowserChecks({ gameDir, id, listing, engine = 
           if (!shown) F("E_MP_LEAVE_NOT_SHOWN", "有人斷線後，房間裡其他人沒有看到他離開了。", "不要自己處理連線狀態，一律用 kit 的座位資訊 api.seats。");
           const others = await Promise.all(r.everyone.filter((x) => x !== g).map(st));
           if (others.some((s) => s.ended)) F("E_MP_LEAVE_ENDS_MATCH", "一位玩家斷線後，其他人的遊戲被結束了。", "斷線的人不能讓別人的遊戲結束；turns 用 whenAway，realtime 用輸入為空的方式處理。");
-          const back = await until(async () => { const s = await st(g), h = await st(r.host); const x = h.seats.find((q2) => q2.seat === gs); return s.phase === "playing" && !s.reconnecting && x && x.present; }, 25000);
-          if (!back) F("E_MP_RETURN", "斷線的玩家 25 秒內沒有回到同一個座位。", "不要自己管理座位；用 kit 的座位和 token（存在 sessionStorage）。");
+          const sawOver = async () => (await stats(r)).some((s) => s.phase === "over" || s.over);
+          const back = await until(async () => { const s = await st(g), h = await st(r.host); const x = h.seats.find((q2) => q2.seat === gs); return (s.phase === "playing" || s.phase === "over") && !s.reconnecting && x && x.present; }, 25000);
+          if (back && (await sawOver())) F("E_MP_RECONNECT_NOT_TESTED", "這局在測試斷線重連的時候就結束了，沒有測到「斷線的玩家回到同一個座位」。", "讓一局至少撐過十幾秒沒人操作（例如每個回合至少有幾輪，或結束要靠玩家的動作），這項檢查才測得到。");
+          else if (!back) F("E_MP_RETURN", "斷線的玩家 25 秒內沒有回到同一個座位。", "不要自己管理座位；用 kit 的座位和 token（存在 sessionStorage）。");
           // focus lost without the page being hidden: nothing may pause, nothing may stop
           const t0 = (await st(r.host)).hostT;
           for (const x of [r.host, g]) await x.page.evaluate(() => { window.dispatchEvent(new Event("blur")); document.dispatchEvent(new Event("blur")); });
@@ -425,19 +427,23 @@ export async function multiplayerBrowserChecks({ gameDir, id, listing, engine = 
           if (after.some((s) => s.paused)) F("E_MP_BLUR_PAUSE", "視窗失去焦點（沒有被隱藏）時，房間被暫停了。", "只有 kit 的暫停（P 鍵）和房主畫面被隱藏時才暫停；遊戲自己不要聽 blur。");
           if (kind === "realtime" && !after.some((s) => s.over) && (after[0].hostT ?? 0) <= (t0 ?? 0) + 5) F("E_MP_BLUR_PAUSE", "視窗失去焦點後，世界不再前進。", "世界只由 kit 的時鐘推進（world.update），不要因為 blur 停掉。");
           if (kind !== "custom") {
-            const w = dry.room === "never" ? { r: "skip" } : await waitMatch(r.everyone, { label: "房間", T: kind === "realtime" ? dry.room : null, wallMs: Number(process.env.MP_END_MS) || 0 });
+            const r2 = await room(N, { label: "A2" });               // the second room: here the test players play, to the end
+            if (!r2 || !(await allPlaying(r2))) F("E_MP_NO_START", `${N} 位玩家（各自獨立的瀏覽器）進了第二個房間，但 15 秒內沒有全部開始遊戲。`, "檢查 IrisGoRoom.start 的設定；minPlayers 不能大於 N，遊戲的 create 不能丟錯。");
+            else {
+            const w = dry.room === "never" ? { r: "skip" } : await waitMatch(r2.everyone, { label: "房間", T: kind === "realtime" ? dry.room : null, wallMs: Number(process.env.MP_END_MS) || 0 });
             const end = w.r === "over";
             if (w.r === "slow") tooSlow(w, "整場比賽");
             else if (w.r === "no-end") F("E_MP_NO_END", kind === "realtime" && w.limit ? `${N} 位玩家用測試輸入玩，遊戲時間走了 ${Math.round(w.gt)} 秒（乾跑只要 ${Math.round(dry.room)} 秒），遊戲沒有結束。` : `${N} 位玩家用測試輸入玩了 ${Math.round(endMs / 1000)} 秒，遊戲沒有結束。`, "讓遊戲有結束條件；realtime 要提供 testInput(rand)。");
-            else if (kind === "turns") { const rs = new Set((await stats(r)).map((s) => JSON.stringify(s.result))); if (rs.size !== 1) F("E_MP_RESULT_DIFFERS", "遊戲結束時，各個座位看到的結果不一樣。", "result(state) 只能依 state 計算，不要依座位。"); }
+            else if (kind === "turns") { const rs = new Set((await stats(r2)).map((s) => JSON.stringify(s.result))); if (rs.size !== 1) F("E_MP_RESULT_DIFFERS", "遊戲結束時，各個座位看到的結果不一樣。", "result(state) 只能依 state 計算，不要依座位。"); }
             if (end) {   // the "game over" message must be readable on the colours the game chose (measured on the real picture, not read from CSS)
-              for (const x of [r.host, r.guests[0]]) {
+              for (const x of [r2.host, r2.guests[0]]) {
                 if (!(await until(async () => (await st(x)).overlay === "over", 5000))) continue;
                 await sleep(400);
                 const rs = (await reader.measure(x.page, ".ir-ov")) || [];
                 const worst = rs.reduce((a, b) => (!a || b.ratio < a.ratio ? b : a), null);
                 if (worst && worst.ratio < MIN_CONTRAST) { F("E_MP_CONTRAST", `遊戲結束時，kit 的訊息卡上有文字看不清楚：「${short(worst.text, 40)}」的字色 ${worst.fg} 在底色 ${worst.bg} 上對比只有 ${worst.ratio}:1（至少要 ${MIN_CONTRAST}:1）。`, "不要修改 irisgo-room.js。kit 的訊息畫在 --ir-card 上、字用 --ir-fg（小字用 --ir-muted）：把你主題裡這三個顏色調成互相看得清楚。"); break; }
               }
+            }
             }
           } else await sleep(3000);
         }

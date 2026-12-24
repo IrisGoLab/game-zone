@@ -32,6 +32,7 @@ const CODE_EXT = new Set(["html", "htm", "js", "mjs", "css", "map"]);
 const SCAN_EXT = new Set(["html", "htm", "js", "mjs", "css", "svg"]);
 const IMG_EXT = new Set(["png", "webp", "jpg", "jpeg"]);
 const ALLOWED_TOP = new Set(["game", "listing", "CREDITS.md", "test"]);
+const MADE_BY_PLACEHOLDER = /your\s+name\s+here/i;      // what the examples and the template say until somebody writes their own name
 const LISTING_KEYS = new Set(["id", "version", "name", "tagline", "description", "madeBy", "players", "network", "input", "icon", "cover", "screenshots", "multiplayer"]);
 export const MP_KINDS = ["turns", "realtime", "custom"];
 export const KIT_FILE = "game/irisgo-room.js";
@@ -249,6 +250,7 @@ export function staticChecks({ source, id, version, folderLabel }) {
     if (!SEMVER.test(String(listing.version))) lp.push("version 要是 1.0.0 這種三段數字");
     bi(listing.name, "name"); bi(listing.tagline, "tagline", 80); bi(listing.description, "description");
     if (!str(listing.madeBy)) lp.push("madeBy 不能空白");
+    else if (MADE_BY_PLACEHOLDER.test(listing.madeBy)) lp.push("madeBy 還是範例的占位文字「YOUR NAME HERE」，要改成做這款遊戲的人的名字");
     const mpl = listing.multiplayer;
     if (mpl === undefined) {
       if (!(listing.players && listing.players.min === 1 && listing.players.max === 1)) lp.push("players 要是 {\"min\":1,\"max\":1}（單人遊戲。要做多人遊戲請加 multiplayer 欄位，見 AGENTS.md）");

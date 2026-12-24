@@ -1,4 +1,4 @@
-/*! irisgo-room.js 1.0.0
+/*! irisgo-room.js 1.0.1
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Irixion Corp.
  *
@@ -65,23 +65,23 @@
  *          A tap is never lost: every true (or non-zero) value a top-level field of input() had at any moment, even for 10 ms between
  *          two messages, reaches the host and your world.update once. A held key keeps arriving every tick as before.
  *   own    OPTIONAL, makes your own unit feel immediate: { create(seat, seats) -> me, update(me, dt, input, snapshot) -> me }.
- *          create(seat, seats) is where to keep this player's seat number (it runs once per match on every page); update's `snapshot` is
+ *          create(seat, seats) is where to keep this player's seat number (it runs with setup: once per match, and again on a guest that comes back); update's `snapshot` is
  *          the newest snapshot received, or null before the first one. Runs on every page at hz; the page sends `me` to the host (15/s), the host judges hits, score and enemies
  *          from it. Use it when a player's own movement needs no one's permission (co-op, no hidden info). Draw your
  *          own unit from api.me, the others from the snapshots.
- *   setup(root, api) once. draw(prev, next, alpha, api) every animation frame: the kit picks two snapshots and alpha
- *          (it draws a little in the past so there is always a pair). DRAW ONLY; the world moves in world.update.
- *          IrisGoRoom.lerp(a, b, t) and IrisGoRoom.lerpList(prevList, nextList, alpha, {id:'id', fields:['x','y']}).
+ *   setup(root, api) builds the page. It is called again (root is empty) after Leave, for a new match in the same room, and when a guest comes back after a
+ *          lost connection (the host kept that player's state). draw(prev, next, alpha, api) every animation frame: the kit picks two snapshots and alpha
+ *          (it draws a little in the past so there is always a pair). DRAW ONLY; the world moves in world.update. IrisGoRoom.lerp(a, b, t) and IrisGoRoom.lerpList(prevList, nextList, alpha, {id:'id', fields:['x','y']}).
  *   onEvent(name, data, api)  optional.
  *   The room is paused for everybody (key P or the Pause button, who paused is shown) and when the HOST's page is
  *   hidden. A guest whose page is hidden sends "no input" and is shown as away. Do not write a pause of your own.
  *
  * ------------------------------------------------------------------------------------ kind 'custom'
  *   Lobby, seats, leave and return, host gone, whole-room pause, clock and rate limits are the kit's; the messages are
- *   yours. hz 20..60. setup(root, api); tick(dt, api) on EVERY page at hz; onMessage(type, data, fromSeat, api);
+ *   yours. hz 20..60. setup(root, api) as above; tick(dt, api) on EVERY page at hz; onMessage(type, data, fromSeat, api);
  *   draw(api) every frame; onPeer(seat, 'joined'|'left'|'back', api) on the host; api.send(type, data, toSeat?, key?)
  *   (a guest reaches only the host; the host sends to one seat or, with no toSeat, to every guest; messages with the
- *   same key replace each other in the queue; a guest gets 17 messages a second at most); api.finish(result) on the host.
+ *   same key replace each other in the queue; a guest gets 17 messages a second at most, and while its line is silent they wait: the newest per key, up to 400 without a key); api.finish(result) on the host.
  *   onHostLeft(reason, api) OPTIONAL, on a guest: 'host_left' (the host pressed Leave or closed its window) or 'room_closed'; return true to play on
  *   alone (no card, tick keeps running, api.hostGone is true, api.send does nothing, api.finish(result) ends it with Leave); anything else: the room ends.
  *   api.drawn(seat, x, y)  call it each time you draw another player: `npm run play -- --measure/--holes` use it to count stand-stills.
@@ -107,10 +107,10 @@
  */
 (function (global) {
   'use strict';
-  var VERSION = '1.0.0';
+  var VERSION = '1.0.1';
   var PROD_RELAY = 'wss://game-relay-staging.irisgo.xyz';
   var tickMs = 1000 / 30, HB_MS = 1000, SILENT_MS = 6000, AWAY_MS = 6000, BOT_MS = 700;
-  var GUEST_PER_SEC = 17, MAX_JSON = 60000, REJOIN_MS = 70000, FREEZE_GAP = 3000, CONNECT_MS = 10000, GONE_MS = 60000;
+  var GUEST_PER_SEC = 17, MAX_JSON = 60000, REJOIN_MS = 70000, FREEZE_GAP = 3000, CONNECT_MS = 10000, GONE_MS = 60000, VERIFY_MS = 3000, HANG_MS = 8000;
   var CODE_RE = /^[2-9A-HJ-NP-Z]{10}$/;
   var EMOTES = ['👍', '👏', '😮', '🎉'];
 
@@ -330,7 +330,7 @@
     K = {
       role: 'none', phase: 'menu', code: null, seat: -1, seats: [], lobbyPhase: 'lobby', min: 1, max: 8,
       view: null, snap: null, result: null, over: false, paused: null, hostStill: false, reconnecting: false,
-      ended: null, frame: 0, ticks: 0, hidden: false, input: {}, lastInputSent: '', lastInputAt: 0,
+      ended: null, frame: 0, ticks: 0, unheard: 0, probeAt: 0, hidden: false, input: {}, lastInputSent: '', lastInputAt: 0,
       lastHost: Date.now(), frozenUntil: 0, buf: [], off: null, lastEv: 0, me: null, lastMeSent: 0, outQ: [], outTimes: [], error: null, busy: false, queue: [], sentTimes: [], gid: null, rejoinUntil: 0, emotes: {},
       pend: {}, pendOwn: {}, gameError: false, errSince: 0, errLast: 0, gameRoot: ui.gameRoot || null
     };
@@ -341,7 +341,7 @@
   function startClock() {
     if (clock.last) return;
     clock.last = Date.now();
-    function pulse() { var now = Date.now(), gap = now - clock.last; clock.last = now; try { onTick(now, gap); } catch (e) { fatal(e); } }
+    function pulse() { var now = Date.now(), gap = Math.max(0, now - clock.last); clock.last = now; try { onTick(now, gap); } catch (e) { fatal(e); } }
     function timer() { clock.mode = 'timer'; clock.iv = setInterval(pulse, tickMs); }
     try {
       var url = URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},' + Math.round(tickMs) + ')'], { type: 'text/javascript' }));
@@ -375,7 +375,7 @@
 
   // ---------- low-level send ----------
   function rawSend(type, payload, to) {
-    if (!link || link.ws.readyState !== 1) return false;
+    if (!link || link.ws.readyState !== 1 || link.greeted === false) return false;
     if (K.frozenUntil && Date.now() < K.frozenUntil && K.role === 'host') return false;
     var o = { v: 1, type: type, seq: ++seq, payload: payload };
     if (to) o.to = to;
@@ -386,17 +386,40 @@
   function showFatalBig() { K.error = 'too_big'; end('err_big'); }
 
   // ---------- guest send queue: never more than GUEST_PER_SEC a second ----------
+  // What a player does belongs to one match: it carries that match's start time (`at`), the host ignores what belongs to another one, and what is still
+  // waiting here when a new match begins is thrown away.
+  var OF_MATCH = { choice: 1, input: 1, m: 1, pausereq: 1 };
+  function dropOldMatch(at) { K.queue = K.queue.filter(function (q) { return !OF_MATCH[q.type] || q.payload.at === at; }); }
   function guestSend(type, payload, key) {
-    if (key) for (var i = 0; i < K.queue.length; i++) if (K.queue[i].key === key) { if (type === 'input' && K.queue[i].payload && K.queue[i].payload.p) payload.p = Object.assign({}, K.queue[i].payload.p, payload.p); K.queue[i].payload = payload; return; }
+    if (OF_MATCH[type]) payload.at = K.startAt;
+    if (key) for (var i = 0; i < K.queue.length; i++) if (K.queue[i].key === key) { if (type === 'input') keepTaps(K.queue[i].payload, payload); if (type === 'away' && !payload.f) payload.f = K.queue[i].payload.f; K.queue[i].payload = payload; return; }
+    if (type === 'm' && K.queue.length >= 400) for (var j = 0; j < K.queue.length; j++) if (K.queue[j].type === 'm' && !K.queue[j].key) { K.queue.splice(j, 1); break; }
     K.queue.push({ type: type, payload: payload, key: key || null });
   }
+  function keepTaps(old, now) {               // an input that was never sent is replaced by a newer one: what was pressed in it goes along as a tap
+    var p = Object.assign({}, old.p), any = false, k; for (k in old.i) { var v = old.i[k]; if (v && typeof v !== 'object' && !now.i[k]) p[k] = v; }
+    Object.assign(p, now.p); for (k in p) any = true; if (any) now.p = p;
+  }
+  // Nothing heard from the host (its heartbeat comes every second): the line may be dead, and what is sent into it arrives in one pile later, more than the
+  // room server takes. So the queue waits (one input, the newest per key, every choice and tap) and goes on with the first message from the host.
   function flushQueue(now) {
+    if (!link || !link.answered) return;                                    // the host does not know this connection yet: it would drop everything but the hello
+    var quiet = now - K.lastHost;
+    if (quiet > 2000 || (quiet > 1000 && K.unheard >= (cfg.kind === 'realtime' ? GUEST_PER_SEC : GUEST_PER_SEC + 2))) {
+      if (now - K.probeAt > 10000) { K.probeAt = now; if (rawSend('away', { hidden: !!K.hidden })) K.unheard++; }      // one small message now and then: a connection the server has closed shows itself only when something is sent
+      return;
+    }
     K.sentTimes = K.sentTimes.filter(function (t) { return now - t < 1000; });
     while (K.queue.length && K.sentTimes.length < GUEST_PER_SEC) {
       var m = K.queue[0];
       if (!rawSend(m.type, m.payload)) break;
-      K.queue.shift(); K.sentTimes.push(now);
+      K.queue.shift(); K.sentTimes.push(now); K.unheard++;
     }
+  }
+  function heardHost() {                      // what was sent into a silence arrives about now, all together: it counts for this second (two may follow at once). A realtime host is never silent for half a second, another one only sends its heartbeat
+    var now = Date.now();
+    if (now - K.lastHost > (cfg.kind === 'realtime' ? 500 : 1500) && K.unheard) { K.sentTimes = []; for (var i = Math.min(K.unheard, K.unheard > GUEST_PER_SEC ? GUEST_PER_SEC : GUEST_PER_SEC - 2); i > 0; i--) K.sentTimes.push(now); }
+    K.unheard = 0; K.probeAt = 0; K.lastHost = now; K.hostStill = false;
   }
   // the client talks to the host through this one door
   function toHost(type, payload, key) {
@@ -425,14 +448,15 @@
       if (x.seat !== i) { x.seat = i; if (x.kind === 'person' && x.gid && i !== 0) rawSend('seat', { seat: i, token: x.token, name: x.name }, x.gid); }
     });
   }
-  function seatByName(name) {                 // a seat that is offline and belongs to a person (never the host's) whose name equals this one (trimmed, case ignored)
+  function seatByName(name, online) {         // a seat that is offline and belongs to a person (never the host's) whose name equals this one (trimmed, case ignored)
     var n = cleanName(name).toLowerCase(); if (!n) return null;
-    return H.seats.filter(function (x) { return x.kind === 'person' && x.seat !== 0 && !x.present && !x.removed && nameForms(x.name).indexOf(n) >= 0; })[0] || null;   // a default name also matches what it is called in either language
+    return H.seats.filter(function (x) { return x.kind === 'person' && x.seat !== 0 && x.present === !!online && !x.removed && nameForms(x.name).indexOf(n) >= 0 && !(online && x.kit === '1.0.0'); })[0] || null;   // a default name also matches what it is called in either language
   }
   function hostKick(n) {                      // the host removes a person: the seat is closed, the name cannot come back into this room
     var x = H && H.seats[n]; if (!x || x.kind !== 'person' || n === 0) return;
     nameForms(x.name).forEach(function (f) { (H.banned || (H.banned = {}))[f] = true; });
     if (x.gid && x.present) rawSend('removed', {}, x.gid);
+    if (x.gid) (H.lost || (H.lost = {}))[x.gid] = x;      // our own connection may be down and that message lost: the next one from this guest is answered with 'removed'
     x.removed = true; x.token = null;
     guestGone(x);
     if (H.phase === 'lobby') { removeSeat(x); sendLobby(); }
@@ -452,16 +476,39 @@
     if (link) rawSend(type, payload, '*');
   }
   function lobbyMsg() { return { phase: H.phase, seats: pubSeats(), min: cfg.minPlayers, max: cfg.maxPlayers, game: cfg.id, kit: VERSION }; }
-  function sendLobby() { toAll('lobby', lobbyMsg()); }
+  function sendLobby() { if (!H) return; toAll('lobby', lobbyMsg()); }          // H is null once the room is closed: a late call must do nothing
 
   function hostRecv(from, type, p) {          // from: seat number (local) or relay guest id
+    if (!H) return;                           // the room is closed (a message that was already on its way)
     var seat = typeof from === 'number' ? H.seats[from] : H.byGid[from];
     if (type === 'hello' && typeof from !== 'number') return onHello(from, p || {});
+    if (!seat && typeof from !== 'number' && H.lost && H.lost[from]) {       // we gave this seat up too early (it was quiet): a message from it proves it is there
+      var lo = H.lost[from]; delete H.lost[from];
+      if (H.seats.indexOf(lo) >= 0 && !lo.present && !lo.removed && !(lo.gid && H.byGid[lo.gid])) {
+        lo.present = true; lo.leftAt = 0; lo.gid = from; H.byGid[from] = lo; seat = lo;
+        toAll('note', { kind: 'back', name: lo.name }); if (cfg.onPeer) safe(function () { cfg.onPeer(lo.seat, 'back', api()); });
+        rawSend('seat', { seat: lo.seat, token: lo.token, name: lo.name }, from); sendLobby();
+        if (H.phase !== 'lobby') catchUp(lo, true);                          // it never lost its connection; if it missed the start, its answer says so (below)
+      } else rawSend('refused', { reason: lo.removed ? 'removed' : H.phase === 'lobby' ? 'room_full' : 'started' }, from);      // its seat is gone or taken meanwhile: say so
+    }
     if (!seat) return;
+    if (seat.verifyBy) {                       // after a drop of our own connection: this one is still there
+      seat.verifyBy = 0;
+      if (seat.missed && cfg.onPeer && type !== 'leave') safe(function () { cfg.onPeer(seat.seat, 'back', api()); });      // what a custom game sent meanwhile is lost: the same call as after any other return
+      seat.missed = false;
+    }
+    if (OF_MATCH[type] && p && p.at != null && p.at !== H.startAt) {      // from another match (a 1.0.0 page does not say from which)
+      if (type === 'choice' && H.phase === 'playing') toSeat(seat.seat, 'rejected', { code: 'stale' });
+      return;
+    }
     if (type === 'choice') return onChoice(seat, p || {});
     if (type === 'input') { if (H.phase === 'playing' && cfg.kind === 'realtime') { setInput(seat.seat, p); noteGuestTaps(seat.seat, p); } return; }
     if (type === 'm') { if (H.phase === 'playing' && cfg.kind === 'custom' && p && typeof p.t === 'string') customDeliver(seat.seat, p.t, p.d); return; }
-    if (type === 'away') { seat.away = !!(p && p.hidden); if (seat.away) setInput(seat.seat, null); return sendLobby(); }
+    if (type === 'away') {
+      seat.away = !!(p && p.hidden); if (seat.away) setInput(seat.seat, null); sendLobby();
+      if (p && p.f === 'lobby' && H.phase !== 'lobby' && seat.told !== link) catchUp(seat);      // the match began while our connection was down
+      return;
+    }
     if (type === 'pausereq') return onPauseReq(seat);
     if (type === 'emote') { var i = p && p.i | 0; if (i >= 0 && i < EMOTES.length) toAll('emote', { seat: seat.seat, i: i }); return; }
     if (type === 'start' && seat.seat === 0) return hostStart();
@@ -478,6 +525,12 @@
     }
   }
   function onHello(gid, p) {
+    var known = H.byGid[gid];
+    if (known) {                                // a guest says hello until it is answered, so a slow answer brings a second one: the same answer again, and nothing else happens
+      rawSend('seat', { seat: known.seat, token: known.token, name: known.name }, gid); rawSend('lobby', lobbyMsg(), gid);
+      if (H.phase !== 'lobby') catchUp(known, known.told === link);
+      return;
+    }
     if (p.game !== cfg.id) return rawSend('refused', { reason: 'game' }, gid);
     if (String(p.version) !== String(cfg.version)) return rawSend('refused', { reason: 'version' }, gid);
     if (String(p.kit || '').split('.')[0] !== VERSION.split('.')[0]) return rawSend('refused', { reason: 'version' }, gid);
@@ -487,9 +540,14 @@
     // no token (a private window forgets it): the same name as a seat that is offline gets that seat back with a new token. A name is never
     // enough while that seat is connected, and never for the host's own seat.
     if (!seat) { seat = seatByName(p.name); if (seat) seat.token = token(); }
+    if (!seat && (H.phase !== 'lobby' || H.seats.length >= cfg.maxPlayers)) {      // a seat with this name counts as online, but its connection may be dead without the room server knowing: ask it, and
+      var on = seatByName(p.name, true), asked = H.asked || (H.asked = {});         // answer nobody until it has had its 3 s. The newcomer says hello again: then the seat is free, or this is somebody else
+      if (on && !on.verifyBy && !asked[gid]) { on.verifyBy = Date.now() + VERIFY_MS; askWho(on.gid); }
+      asked[gid] = true; if (on && on.verifyBy) return;
+    }
     if (seat) {                                 // coming back
       if (seat.gid && H.byGid[seat.gid] === seat) delete H.byGid[seat.gid];
-      seat.gid = gid; seat.present = true; seat.away = false; seat.leftAt = 0; H.byGid[gid] = seat;
+      seat.gid = gid; seat.present = true; seat.away = false; seat.leftAt = 0; seat.verifyBy = 0; H.byGid[gid] = seat;
       toAll('note', { kind: 'back', name: seat.name });
       if (cfg.onPeer) safe(function () { cfg.onPeer(seat.seat, 'back', api()); });
     } else {
@@ -504,9 +562,39 @@
       toAll('note', { kind: 'joined', name: seat.name });
       if (cfg.onPeer) safe(function () { cfg.onPeer(seat.seat, 'joined', api()); });
     }
+    seat.kit = p.kit; seat.missed = false;      // (a 1.0.0 page does not answer the question, so it is never asked for its seat)
     rawSend('seat', { seat: seat.seat, token: seat.token, name: seat.name }, gid);
     sendLobby();
-    if (H.phase !== 'lobby') { rawSend('start', startMsg(), gid); resendFor(seat); }
+    if (H.phase !== 'lobby') catchUp(seat);
+  }
+  // somebody comes (back) in while a match is on: the start, what the table looks like now, and that it is paused, if it is. `start` builds the game's page
+  // anew, so it goes out once per connection (seat.told: our connection it went out on)
+  function catchUp(seat, noStart) {
+    if (!noStart) { seat.told = link; rawSend('start', startMsg(), seat.gid); }
+    resendFor(seat); sendPauseOver(seat.gid);
+  }
+  function sendPauseOver(gid, resume) {
+    if (H.phase === 'over') { if (cfg.kind === 'custom') rawSend('over', { result: H.result || { summary: '' } }, gid); return; }
+    var pz = pauseInfo(); if (pz) rawSend('pause', pz, gid); else if (resume && cfg.kind !== 'turns') rawSend('resume', {}, gid);
+  }
+  // The host's connection dropped and came back: a guest may have left in those seconds and the relay could not tell us. Every seat that
+  // shows as online must prove it within VERIFY_MS (any message from it, or its hello); the others are gone, so they can come back by name.
+  // A guest that stayed connected got nothing of what we sent meanwhile: it gets all of it again, as it is now.
+  function askWho(gid) { rawSend('hb', { t: Date.now(), q: 1, s: H.phase === 'lobby' ? null : H.startAt }, gid); }
+  function verifySeats() {
+    if (!H) return; var due = Date.now() + VERIFY_MS, here = H.seats.filter(function (x) { return x.kind === 'person' && x.seat !== 0 && x.present; });
+    here.forEach(function (x) { x.verifyBy = due; x.missed = true; });
+    H.lastHb = Date.now(); askWho('*');       // a 1.0.1 guest answers it; a guest whose connection was closed shows up again with a new hello
+    here.forEach(function (x) { rawSend('seat', { seat: x.seat, token: x.token, name: x.name }, x.gid); });
+    sendLobby();
+    if (H.phase === 'lobby') return;
+    if (cfg.kind === 'turns') here.forEach(sendViewTo); else if (cfg.kind === 'realtime') sendSnap();
+    sendPauseOver('*', true);
+  }
+  function checkSeats(now) {
+    H.seats.slice().forEach(function (x) {
+      if (x.verifyBy && now >= x.verifyBy) { x.verifyBy = 0; if (x.gid) (H.lost || (H.lost = {}))[x.gid] = x; guestGone(x); }
+    });
   }
   function guestGone(seat) {
     if (!seat.present) return;
@@ -517,7 +605,7 @@
     if (cfg.onPeer) safe(function () { cfg.onPeer(seat.seat, 'left', api()); });
     sendLobby();
   }
-  function startMsg() { return { kind: cfg.kind, seat: null, game: cfg.id }; }
+  function startMsg() { return { kind: cfg.kind, seat: null, game: cfg.id, at: H.startAt }; }          // at: which match this is (when it began, the host's clock)
 
   function hostStart() {
     if (H.phase !== 'lobby') return;
@@ -526,7 +614,7 @@
     if (cfg.kind === 'turns' && present.length < 2 && cfg.minPlayers > 1) return;
     H.seats.filter(function (x) { return !x.present; }).forEach(function (x) { if (x.gid && H.byGid[x.gid] === x) delete H.byGid[x.gid]; });
     H.seats = present;
-    H.broken = false; H.phase = 'playing'; H.inputs = {}; H.inQ = {}; H.pulse = {}; K.pend = {}; H.t = 0; H.userPause = null; H.dueBy = {};
+    H.broken = false; H.phase = 'playing'; H.inputs = {}; H.inQ = {}; H.pulse = {}; K.pend = {}; K.outQ = []; H.t = 0; H.userPause = null; H.dueBy = {};
     renumber();                                  // nobody keeps a seat number that no longer exists
     if (cfg.kind === 'turns') {
       var seed = randSeed(); H.rng = rngFactory(seed);
@@ -538,6 +626,7 @@
       H.events = []; H.evId = 0; H.lastMe = {};
     }
     sendLobby();
+    H.startAt = Date.now(); H.seats.forEach(function (x) { x.told = link; });
     toAll('start', startMsg());
     if (cfg.kind === 'turns') sendViews(); else if (cfg.kind === 'realtime') sendSnap();
   }
@@ -641,7 +730,7 @@
     if (!H.world) return;
     var over = must(function () { return cfg.world.isOver(H.world); }, false);
     var msg;
-    try { msg = { t: H.t, snap: cfg.world.snapshot(H.world), over: over, result: over ? cfg.world.result(H.world) : null, ev: H.events }; } catch (e) { return fatal(e, true); }
+    try { msg = { t: H.t, snap: cfg.world.snapshot(H.world), over: over, result: over ? cfg.world.result(H.world) : null, ev: H.events, pz: pauseInfo() }; } catch (e) { return fatal(e, true); }
     H.events = [];
     var text = JSON.stringify(msg);
     if (tooBig(text)) return showFatalBig();
@@ -658,7 +747,7 @@
     H.userPause = H.userPause ? null : seat.name; sendPause();
   }
   function emit(name, data) { H.events.push({ id: ++H.evId, name: String(name), data: data === undefined ? null : data }); }
-  function realtimeTick(now, gap) {
+  function realtimeTick(now, gap, steps) {
     if (H.phase !== 'playing') return;
     if (K.gameError || H.broken) return;
     function inputsFor(first) {                   // the first step of a tick also gets the taps that came and went since the last one
@@ -673,24 +762,25 @@
       inputs[0] = cfg.own ? { input: mine, me: K.me } : mine;
       return inputs;
     }
-    var steps = Math.max(1, Math.min(3, Math.round(gap / tickMs)));
-    H.seats.forEach(function (x) {      // a bunch is played a little faster than it was sent (1.2x), so the others see a quick move, not a jump
+    if (!steps) return;                         // this pulse walks no step: taps, queued inputs and events wait for the next one
+    function takeInputs() { H.seats.forEach(function (x) {      // once per step. A bunch is played a little faster than it was sent (1.2x), so the others see a quick move, not a jump
       var q = H.inQ && H.inQ[x.seat]; if (!q || !q.length) { H.inCr && (H.inCr[x.seat] = 0); return; }
       var cr = H.inCr || (H.inCr = {});
       if (q.length === 1) { cr[x.seat] = 0; H.inputs[x.seat] = q.shift(); return; }
       cr[x.seat] = (cr[x.seat] || 0) + 1.2 * Math.min(1, tickMs / 66);
       if (cr[x.seat] >= 1) { cr[x.seat] -= 1; H.inputs[x.seat] = q.shift(); }
-    });
+    }); }
     if (!pauseInfo()) {
       for (var i = 0; i < steps; i++) {
+        takeInputs();
         try { cfg.world.update(H.world, 1 / hz, inputsFor(i === 0), emit); } catch (e) { fatal(e, true); break; }
         if (i === 0) { H.pulse = {}; K.pend = {}; }
         H.t++;
       }
       if (must(function () { return cfg.world.isOver(H.world); }, false)) { H.phase = 'over'; sendSnap(); sendLobby(); return; }
-    } else { H.pulse = {}; K.pend = {}; }
+    } else { for (var j = 0; j < steps; j++) takeInputs(); H.pulse = {}; K.pend = {}; }      // paused: what is pressed now is not played later
     H.acc = (H.acc || 0) + steps;
-    if (H.acc >= snapEvery) { H.acc = 0; sendSnap(); }
+    if (H.acc >= snapEvery) { H.acc %= snapEvery; sendSnap(); }      // the rest counts for the next one: a slow host still sends 15 a second
   }
   // ---- custom: the game brings its own messages ----
   function customDeliver(fromSeat, type, data) { if (cfg.onMessage) safe(function () { cfg.onMessage(type, data, fromSeat, api()); }); }
@@ -700,6 +790,7 @@
     if (K.hostGone) return;
     if (K.role === 'guest') return guestSend('m', msg, key ? 'k:' + key : null);
     if (K.role === 'solo') { if (toSeat === 0 || toSeat === undefined) {} return; }
+    if (!H) return;                            // after the room is closed a game's own timer may still call api.send
     if (toSeat === 0) { Promise.resolve().then(function () { customDeliver(0, type, JSON.parse(JSON.stringify(data === undefined ? null : data))); }); return; }
     var to = toSeat === undefined ? '*' : (H.seats[toSeat] && H.seats[toSeat].gid);
     if (!to) return;
@@ -713,12 +804,12 @@
     K.outTimes = K.outTimes.filter(function (t) { return now - t < 1000; });
     while (K.outQ.length && K.outTimes.length < 180) { var m = K.outQ.shift(); if (rawSend('m', m.msg, m.to)) K.outTimes.push(now); }
   }
-  function hostTick(now, gap) {
+  function hostTick(now, gap, n) {
     if (!H) return;
     if (now - H.lastHb >= HB_MS) { H.lastHb = now; if (link) rawSend('hb', { t: now }, '*'); }
-    pruneGone(now);
+    pruneGone(now); checkSeats(now);
     if (cfg.kind === 'turns') turnsTick(now);
-    else if (cfg.kind === 'realtime') realtimeTick(now, gap);
+    else if (cfg.kind === 'realtime') realtimeTick(now, gap, n);
     else flushHostQueue(now);
   }
 
@@ -736,7 +827,7 @@
       send: function (type, data, toSeat, key) { customSend(type, data, toSeat, key); },
       drawn: function (seat, x, y) { if (K && K.rec && K.rec.length < 20000) K.rec.push([performance.now(), seat, +x, +y]); },     // a custom game says where it just drew another player: only `npm run play --measure/--holes` listen
       get hostGone() { return !!K.hostGone; },
-      finish: function (result) { if (K.hostGone) { K.over = true; K.result = result || { summary: '' }; render(); return; } if (cfg.kind === 'custom' && H && H.phase === 'playing') { H.phase = 'over'; toAll('over', { result: result || { summary: '' } }); sendLobby(); } }
+      finish: function (result) { if (K.hostGone) { K.over = true; K.result = result || { summary: '' }; render(); return; } if (cfg.kind === 'custom' && H && H.phase === 'playing') { H.phase = 'over'; H.result = result || { summary: '' }; toAll('over', { result: H.result }); sendLobby(); } }
     });
   }
   function clientRecv(type, p) {
@@ -749,16 +840,16 @@
         break;
       case 'seat': K.seat = p.seat; if (K.code && p.token) store('tok.' + K.code, p.token); break;
       case 'start':
-        K.phase = 'playing'; K.over = false; K.result = null; K.view = null; K.snap = null; K.frame = 0; K.paused = null; K.buf = []; K.off = null; K.lm = 0; K.lmAt = 0; K.rc = null; K.dry = null; K.lastEv = 0; K.me = null; K.gameError = false; K.errSince = 0; K.pend = {}; K.pendOwn = {};
+        K.phase = 'playing'; K.startAt = p && p.at; dropOldMatch(K.startAt); K.over = false; K.result = null; K.view = null; K.snap = null; K.frame = 0; K.paused = null; K.buf = []; K.off = null; K.lm = 0; K.lmAt = 0; K.rc = null; K.dry = null; K.lastEv = 0; K.me = null; K.gameError = false; K.errSince = 0; K.pend = {}; K.pendOwn = {};
         if (cfg.own) { try { K.me = cfg.own.create(K.seat, K.seats.map(function (x) { return { seat: x.seat, name: shown(x.name) }; })); } catch (e) { fatal(e); } }
         mountGame(); break;
       case 'view': K.view = p; K.viewAt = Date.now(); K.over = !!p.over; K.result = p.result; if (K.phase === 'lobby') { K.phase = 'playing'; mountGame(); } if (cfg.kind === 'turns') requestDraw(); break;
       case 'snap': onSnap(p); break;
-      case 'over': K.over = true; K.result = p.result; break;
+      case 'over': K.over = true; K.result = p.result; K.paused = null; break;      // (the resume may have been lost: a finished match is not paused)
       case 'm': if (cfg.kind === 'custom' && cfg.onMessage && p && typeof p.t === 'string') safe(function () { cfg.onMessage(p.t, p.d, 0, api()); }); break;
       case 'gameerror': K.gameError = true; break;
       case 'pause': K.paused = p; break;
-      case 'resume': K.paused = null; K.off = null; K.rc = null; break;
+      case 'resume': K.paused = null; K.carry = 0; K.pend = {}; K.pendOwn = {}; K.off = null; K.rc = null; break;
       case 'note': toast(s(p.kind, { name: shown(p.name) })); break;
       case 'emote': K.emotes[p.seat] = { i: p.i, at: Date.now() }; break;
       case 'rejected': K.rejected = p.code; break;
@@ -771,6 +862,7 @@
   function onSnap(p) {
     var now = Date.now();
     if (K.phase === 'lobby') { K.phase = 'playing'; mountGame(); }
+    if (p.pz !== undefined && !p.pz !== !K.paused) clientRecv(p.pz ? 'pause' : 'resume', p.pz || {});      // a pause or its end that got lost (a 1.0.0 host does not say)
     K.snap = p; K.frame++; K.over = !!p.over; K.result = p.result;
     var o = now - p.t * tickMs; K.off = K.off == null || Math.abs(o - K.off) > 1000 ? o : (o < K.off ? o : K.off + (o - K.off) * 0.02);
     // how much later than the fastest this connection has been did this snapshot arrive? (a Wi-Fi radio that leaves the channel for 170 ms
@@ -786,7 +878,7 @@
   }
   function drawTurns() {
     if (!K.view || !K.gameRoot) return;
-    if (K.phase === 'over' || K.phase === 'playing') { try { cfg.draw(K.gameRoot, K.view.view, api()); } catch (e) { fatal(e, false, true); } }   // a turn-based game draws once per view: one error is enough
+    if (!K.ended && (K.phase === 'over' || K.phase === 'playing')) { try { cfg.draw(K.gameRoot, K.view.view, api()); } catch (e) { fatal(e, false, true); } }   // a turn-based game draws once per view: one error is enough
   }
   // A new view must not replace the picture while a person is pressing something in it (the mouse-up would land on a new element and the
   // click would be lost): hold it until the press is over (pointerup / pointercancel / key up), at most about a second.
@@ -812,6 +904,17 @@
   function closeLink() { if (link) { link.dead = true; try { link.ws.close(1000); } catch (e) { /* */ } link = null; } }
   function wsOpen(url, protos) { return protos ? new WebSocket(url, protos) : new WebSocket(url); }
 
+  // A new connection can hang: it neither opens nor fails, and the browser may take a minute or more to say so. No welcome from the room server in time counts as
+  // a connection that closed, so the next try follows.
+  function giveUpIfHanging(me, welcomed) {
+    setTimeout(function () {
+      if (me.dead || link !== me || welcomed() || me.ws.readyState > 1) return;
+      var ws = me.ws, closed = ws.onclose; ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+      try { ws.close(); } catch (e) { /* */ }
+      closed({ code: 1006 });
+    }, HANG_MS);
+  }
+
   function createRoom(relay) {
     return new Promise(function (resolve, reject) {
       var done = false, ws, tm;
@@ -830,15 +933,15 @@
 
   function connectHost(first) {
     var ws, dead = false;
-    link = { ws: null, dead: false, role: 'host' };
+    link = { ws: null, dead: false, role: 'host', greeted: false };      // nothing goes out before the room server's welcome: after a drop the question (verifySeats) must come first
     try { ws = wsOpen(K.relay + '/room/' + K.code + '?role=host&explain=1', ['host.' + hostSecret]); } catch (e) { return end('err_relay_down'); }
     var me = link; me.ws = ws;
     ws.onmessage = function (ev) {
       if (me.dead) return;
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.from === 'relay') {
-        if (m.type === 'welcome') { if (first) { K.phase = 'lobby'; render(); } }
-        else if (m.type === 'peer_left') { var x = H.byGid[m.payload.id]; if (x) guestGone(x); }
+        if (m.type === 'welcome') { me.greeted = true; K.rejoinUntil = 0; if (first) { K.phase = 'lobby'; render(); } else verifySeats(); }
+        else if (m.type === 'peer_left') { var x = H && H.byGid[m.payload.id]; if (x) guestGone(x); }
         else if (m.type === 'error' && m.payload && (m.payload.reason === 'no_such_room' || m.payload.reason === 'bad_host_secret')) end('ended_closed');
         return;
       }
@@ -852,7 +955,8 @@
       K.reconnecting = true; render();
       setTimeout(function () { if (!me.dead && link === me) { if (Date.now() > K.rejoinUntil) end('ended_gave_up'); else connectHost(false); } }, 1500);
     };
-    ws.onopen = function () { K.reconnecting = false; K.rejoinUntil = 0; render(); };
+    ws.onopen = function () { K.reconnecting = false; render(); };
+    giveUpIfHanging(me, function () { return me.greeted; });
   }
 
   function connectGuest(first, onFail) {
@@ -861,28 +965,43 @@
     var me = link;
     try { ws = wsOpen(K.relay + '/room/' + K.code + '?role=guest&explain=1'); } catch (e) { return onFail && onFail('relay_down'); }
     me.ws = ws;
-    var opened = false, welcomed = false;
+    var opened = false, welcomed = false, helloAt = 0, beats = 0;
+    // The hello can go to a connection of the host that is dead without the room server knowing. It is repeated until the host has answered (`seat` or `refused`)
+    function sayHello() { helloAt = Date.now(); beats = 0; rawSend('hello', { game: cfg.id, version: cfg.version, kit: VERSION, name: K.name, token: store('tok.' + K.code) || undefined }); }
     if (first) setTimeout(function () {         // no seat after 10 s (never opened, or nobody answers): say so, free the buttons
       if (me.dead || link !== me || K.phase !== 'joining') return;
       closeLink(); K.phase = 'menu'; K.role = 'none'; K.busy = false; K.code = null; K.error = s('err_relay_down'); render();
     }, CONNECT_MS);
     ws.onopen = function () { opened = true; };
+    if (!first) giveUpIfHanging(me, function () { return welcomed; });          // (the first time the 10 s above say it)
     ws.onmessage = function (ev) {
       if (me.dead) return;
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.from === 'relay') {
         if (m.type === 'welcome') {
-          welcomed = true; K.gid = m.payload.id; K.reconnecting = false; K.rejoinUntil = 0; K.lastHost = Date.now();
-          rawSend('hello', { game: cfg.id, version: cfg.version, kit: VERSION, name: K.name, token: store('tok.' + K.code) || undefined });
+          welcomed = true; K.gid = m.payload.id; K.reconnecting = false; K.rejoinUntil = 0; K.lastHost = Date.now(); K.unheard = 0; K.probeAt = 0;
+          sayHello();
           render();
         } else if (m.type === 'error' && m.payload) {
           var r = m.payload.reason;
-          if (first) { closeLink(); K.phase = 'menu'; K.role = 'none'; K.busy = false; K.error = s('err_' + r); render(); }
+          if (first && K.phase === 'joining') { closeLink(); K.phase = 'menu'; K.role = 'none'; K.busy = false; K.error = s('err_' + r); render(); }      // only while joining: once we are in, a 'no_host' just means the host is gone, and its goodbye or the close is on its way
         } else if (m.type === 'host_left') { /* the relay closes us next; we try to come back below */ }
         return;
       }
-      K.lastHost = Date.now(); K.hostStill = false;
-      if (m.type === 'hb') { render(); return; }
+      heardHost();
+      if (m.type === 'hb') {
+        if (!me.answered) { if (++beats >= 2 && K.lastHost - helloAt > 2000) sayHello(); }
+        else if (m.payload && m.payload.q) {                      // the host's connection was down; it asks who is still here
+          var at = m.payload.s;                                   // the match the host is in, null: none
+          if (at != null && K.startAt !== at) { K.phase = 'lobby'; me.noStart = true; dropOldMatch(at); }      // we missed its start: our answer says so, and it comes
+          guestSend('away', { hidden: !!K.hidden, f: K.phase }, 'away');
+        }
+        render(); return;
+      }
+      if (m.type === 'seat' || m.type === 'refused' || m.type === 'removed') me.answered = true;
+      if (!me.answered && /^(lobby|start|view|snap|over|m|pause|resume)$/.test(m.type)) return;      // sent to everybody: not for us before we have a seat
+      if (m.type === 'start' || (m.type === 'lobby' && m.payload && m.payload.phase === 'lobby')) me.noStart = false;
+      if (me.noStart && /^(view|snap|over|m|pause|resume)$/.test(m.type)) return;                     // the start is on its way and builds the page
       clientRecv(m.type, m.payload);
     };
     ws.onclose = function (ev) {
@@ -968,15 +1087,25 @@
 
   // ---------- per-tick work ----------
   var lastTickAt = 0;
+  // Time is carried over: every pulse adds the time since the last one to an account and walks as many whole steps as it holds (at most 3), the rest stays
+  // (at most 3 steps' worth), so pulses that come late and bunched do not run the world fast, and a pause or a sleeping computer does not lead to a rush.
+  function stepsFor(owner, gap) {
+    var c = (owner.carry || 0) + gap, n = Math.min(3, Math.floor(c / tickMs + 1e-9));
+    owner.carry = Math.min(c - n * tickMs, 3 * tickMs); return n;
+  }
   function onTick(now, gap) {
     if (K.frozenUntil && now < K.frozenUntil) return;
     var woke = gap > FREEZE_GAP;
     if (woke) K.lastHost = now;                                 // we were frozen ourselves: that is not a dead host
     K.ticks++;
-    var playing = K.phase === 'playing' && !K.paused && !K.over;
-    if (playing && cfg.kind === 'realtime') { pollInput(now); ownStep(); }
+    var playing = K.phase === 'playing' && !K.paused && !K.over && !K.ended;     // a closed room runs none of the game's code any more
+    var n = 0;
+    if (cfg.kind === 'realtime' && K.phase === 'playing' && !K.over && !K.ended) {      // in a pause the account goes on (snapshots are sent, inputs are used up), but nothing walks
+      if (woke) { K.carry = 0; n = 1; } else n = stepsFor(K, gap);
+      if (playing) { pollInput(now); for (var si = 0; si < n; si++) ownStep(); }      // the same account sets the pace of the world (host, solo) and of the player's own unit
+    } else K.carry = 0;
     if (playing && cfg.kind === 'custom' && cfg.tick) safe(function () { cfg.tick(1 / hz, api()); });
-    if (K.role === 'host' || K.role === 'solo') hostTick(now, woke ? tickMs : gap);
+    if (K.role === 'host' || K.role === 'solo') hostTick(now, woke ? tickMs : gap, n);
     if (K.role === 'guest' && K.phase !== 'menu' && !K.ended) {
       if (!K.reconnecting && !K.hostGone && now - K.lastHost > SILENT_MS) { if (!K.hostStill) { K.hostStill = true; render(); } }
     }
@@ -1010,7 +1139,7 @@
   var ui = {};
   var CSS = ':where(html){--ir-bg:#14161c;--ir-fg:#eef0f5;--ir-muted:#9aa3b5;--ir-card:#1f2330;--ir-accent:#ffc857;--ir-accent-fg:#1b1b1b;--ir-danger:#ff7a7a;--ir-font:system-ui,-apple-system,"Segoe UI","Noto Sans TC","PingFang TC",sans-serif}' +
     '.ir-root{position:relative;display:flex;flex-direction:column;overflow:auto;background:var(--ir-bg);color:var(--ir-fg);font:16px/1.5 var(--ir-font);box-sizing:border-box}' +
-    '.ir-root *{box-sizing:border-box}.ir-screen{margin:auto;width:min(520px,94%);padding:24px 0;display:flex;flex-direction:column;gap:14px}' +
+    '.ir-root *{box-sizing:border-box}.ir-screen{margin:auto;width:min(520px,94%);max-height:100%;padding:12px 0;display:flex;flex-direction:column;gap:10px}.ir-screen>.ir-card{flex:0 0 auto}.ir-screen>.ir-card.ir-seats{flex:1 1 auto;min-height:0;overflow-y:auto}' +
     '.ir-root h1{margin:0;font-size:28px;text-align:center}.ir-root h2{margin:0;font-size:15px;color:var(--ir-muted);font-weight:600}' +
     '.ir-btn{border:0;border-radius:10px;padding:12px 16px;font:inherit;font-weight:700;background:var(--ir-card);color:var(--ir-fg);cursor:pointer;white-space:nowrap}' +
     '.ir-card .ir-btn:not(.main),.ir-ov .ir-btn:not(.main){background:var(--ir-bg);box-shadow:inset 0 0 0 1px rgba(128,128,128,.45)}' +
@@ -1019,17 +1148,17 @@
     '.ir-in{width:100%;padding:12px;border-radius:10px;border:2px solid var(--ir-card);background:var(--ir-bg);color:var(--ir-fg);font:inherit;letter-spacing:.08em}' +
     '.ir-card{background:var(--ir-card);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px}' +
     '.ir-actions{position:sticky;bottom:0;background:var(--ir-bg);padding:8px 0 4px;display:flex;flex-direction:column;gap:8px}' +
-    '.ir-code{font:700 30px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.14em;text-align:center;user-select:all;padding:10px;color:var(--ir-accent)}' +
-    '.ir-seat{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(128,128,128,.25)}.ir-seat:last-child{border:0}.ir-tag{color:var(--ir-muted);font-size:13px}' +
+    '.ir-code{font:700 30px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.14em;text-align:center;user-select:all;padding:2px 10px;color:var(--ir-accent)}.ir-row .ir-btn{flex:1;min-width:0;padding:10px 8px;white-space:normal}' +
+    '.ir-seat{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid rgba(128,128,128,.25)}.ir-seat:last-child{border:0}.ir-tag{color:var(--ir-muted);font-size:13px}' +
     '.ir-err{color:var(--ir-danger);text-align:center}.ir-note{color:var(--ir-muted);font-size:14px;text-align:center}' +
     '.ir-bar{display:flex;gap:8px;align-items:center;padding:6px 10px;background:var(--ir-card);font-size:14px;flex-wrap:wrap}.ir-bar .sp{flex:1}' +
-    '.ir-bar .chip{padding:2px 8px;border-radius:99px;background:rgba(128,128,128,.2);background:color-mix(in srgb,var(--ir-fg) 12%,transparent)}.ir-bar .chip.away{opacity:.55}.ir-bar button[data-ir=remove]{margin-left:-4px;padding:1px 6px;font-size:.8em}' +
+    '.ir-bar .chip{padding:2px 8px;border-radius:99px;background:rgba(128,128,128,.2);background:color-mix(in srgb,var(--ir-fg) 12%,transparent)}.ir-bar .chip.away{opacity:.55}.ir-bar button[data-ir=remove]{margin:-2px 0 -2px -4px;padding:0 6px;font-size:12px;min-width:26px;min-height:26px;line-height:26px}' +
     '.ir-bar button{border:0;border-radius:8px;background:rgba(128,128,128,.25);background:color-mix(in srgb,var(--ir-fg) 14%,transparent);color:var(--ir-fg);padding:3px 8px;font:inherit;cursor:pointer}' +
     '.ir-game{flex:1;position:relative;min-height:0;overflow:hidden}' +
     '.ir-ov{position:absolute;inset:0;background:rgba(10,12,18,.82);display:flex;align-items:center;justify-content:center;z-index:50;text-align:center;padding:24px}' +
     '.ir-ov>div{width:fit-content;max-width:min(480px,100%);display:flex;flex-direction:column;align-items:center;gap:12px;background:var(--ir-card);color:var(--ir-fg);border-radius:14px;padding:20px 24px;box-shadow:0 6px 24px rgba(0,0,0,.45)}.ir-ov b{font-size:22px}.ir-ov p{margin:0}.ir-ov .ir-row{flex-wrap:wrap;justify-content:center}.ir-ov .ir-row>*{flex:1 0 auto}' +
     '.ir-toasts{position:absolute;top:44px;right:10px;display:flex;flex-direction:column;gap:6px;z-index:60;pointer-events:none}.ir-toast{background:var(--ir-card);padding:6px 12px;border-radius:8px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.4)}' +
-    '@media (max-height:520px){.ir-screen{padding:8px 0;gap:8px}.ir-root h1{font-size:20px}.ir-code{font-size:22px;padding:4px}.ir-btn{padding:8px 12px}.ir-card{padding:10px;gap:4px}.ir-seat{padding:3px 0}}';
+    '@media (max-height:520px){.ir-actions{flex-direction:row;flex-wrap:wrap}.ir-actions .ir-btn{flex:1 1 0}.ir-actions .ir-note{flex:1 0 100%;margin:0}.ir-screen{padding:8px 0;gap:8px}.ir-root h1{font-size:20px}.ir-code{font-size:22px;padding:4px}.ir-btn{padding:8px 12px}.ir-card{padding:10px;gap:4px}.ir-seat{padding:3px 0}}';
 
   function ensureUi() {
     if (ui.root) return;
@@ -1192,11 +1321,11 @@
         var cb = h('button', { class: 'ir-btn', 'data-ir': 'copy', text: s('copy') }); cb.addEventListener('click', function () { copyCode(cb); });
         var ib = h('button', { class: 'ir-btn', 'data-ir': 'copy-invite', text: s('copy_invite') }); ib.addEventListener('click', function () { copyInvite(ib); });
         var it = h('p', { class: 'ir-note', 'data-ir': 'invite-text' }); it.style.display = 'none';
-        cc.appendChild(cb); cc.appendChild(ib); cc.appendChild(it);
+        cc.appendChild(h('div', { class: 'ir-row' }, cb, ib)); cc.appendChild(it);
       }
       screen.appendChild(cc);
     }
-    var card = h('div', { class: 'ir-card' }, h('h2', { text: s('seats') + ' ' + K.seats.length + '/' + cfg.maxPlayers }));
+    var card = h('div', { class: 'ir-card ir-seats' }, h('h2', { text: s('seats') + ' ' + K.seats.length + '/' + cfg.maxPlayers }));
     K.seats.forEach(function (x) {
       var tags = []; if (x.seat === 0 && x.kind === 'person' && K.role !== 'solo') tags.push(s('host')); if (x.seat === K.seat) tags.push(s('you')); if (x.kind === 'bot') tags.push(s('computer')); if (!x.present) tags.push(s('gone')); else if (x.away) tags.push(s('away'));
       card.appendChild(h('div', { class: 'ir-seat', 'data-ir': 'seat' }, h('span', { text: shown(x.name) }), h('span', { class: 'ir-tag', text: tags.join(' · ') })));
@@ -1269,6 +1398,7 @@
     snap: function () { return K.snap; },
     host: function () { return H ? { phase: H.phase, v: H.v, state: H.state, world: H.world, t: H.t, seats: H.seats.map(function (x) { return { seat: x.seat, name: x.name, kind: x.kind, present: x.present }; }) } : null; },
     me: function () { return K.me; },
+    stepsFor: function (gaps, hzv) { var old = tickMs, o = {}; try { if (hzv) tickMs = 1000 / hzv; return gaps.map(function (g) { return stepsFor(o, g); }); } finally { tickMs = old; } },      // the account on made-up pulses
     msgs: function () { return K.msgLog || []; },
     taps: function () { return { pend: K.pend, input: K.input, hidden: K.hidden, phase: K.phase, role: K.role }; },
     record: function (on) { K.rec = on ? [] : null; },
@@ -1320,7 +1450,7 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
   }
   function frameDraw() {
-    if (!K || !(K.phase === 'playing' || K.phase === 'over')) return;
+    if (!K || K.ended || !(K.phase === 'playing' || K.phase === 'over')) return;       // after the room has closed the picture stays as it was
     if (cfg.kind === 'custom') { if (cfg.draw) try { cfg.draw(api()); } catch (e) { fatal(e); } return; }
     if (cfg.kind !== 'realtime' || !K.buf.length) return;
     var b = K.buf, last = b[b.length - 1], prev, next, alpha = 0, now = Date.now();

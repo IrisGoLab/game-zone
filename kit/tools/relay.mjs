@@ -162,7 +162,7 @@ export function startRelay(opts = {}) {
       const a = Buffer.from(sha(proto.slice(5))), b = Buffer.from(room.hash);
       if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) { fail(); return refuse(403, "bad_host_secret"); }
     } else {
-      if (!room.live) return refuse(404, "no_such_room");
+      if (!room.live || !room.host) return refuse(404, "no_such_room");   // no host (not yet, or gone for a moment): the hosted server turns a guest away too, with 404 / no_such_room (4004 when explain=1)
       if ((room.host ? 1 : 0) + room.guests.size >= L.MAX_PEERS) return refuse(409, "room_full");
     }
 

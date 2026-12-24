@@ -39,18 +39,25 @@ Do NOT read or edit `tools/` and `node_modules/`. They are the checker's own mac
 Put the game in a folder of its own inside this one, for example `my-game/` (or a better short name), with `game/`, `listing/` and `CREDITS.md`. Every command below uses that folder.
 
 1. Copy the closest example into it (TURNS shown):
-   `mkdir my-game && cp -R examples/turns/game examples/turns/listing examples/turns/CREDITS.md my-game/`
+   `mkdir my-game && cp -R examples/turns/game examples/turns/listing examples/turns/CREDITS.md my-game/ && rm -f my-game/game/build.js`
 2. Copy `irisgo-room.js` to `my-game/game/irisgo-room.js` **unchanged**. It is the only file that touches the network. The checker compares its hash with `versions.json`; an edited copy is rejected.
 3. Replace the example game with the person's game. Keep the example's structure.
-4. Write `listing/listing.json` (the checker reads it). `id` is lowercase letters, digits and `-`, 3 to 32 characters; `version` is `1.0.0`. For multiplayer add `"network":"friends"`, `"players":{"min":1,"max":4}` and `"multiplayer":{"kind":"turns","kit":"1.0.0"}` (kind `turns`, `realtime` or `custom`). `IrisGoRoom.start` must say the same id, **version**, kind, minPlayers and maxPlayers. A guest whose game version differs from the host's is refused, so raise `version` in both places when the game changes. Max is 2 to 8. **Min is 1** when one person can play it alone (against computer seats in `turns`, alone in `realtime`); that is recommended, because then anybody can try the game without finding friends. Use **min 2** when a lone player has nothing to do. `name`, `tagline` (one line, 80 characters) and `description` need Chinese (`zh-TW`) and English (`en`).
+4. Write `listing/listing.json` (the checker reads it). `id` is lowercase letters, digits and `-`, 3 to 32 characters; `version` is `1.0.0`. For multiplayer add `"network":"friends"`, `"players":{"min":1,"max":4}` and `"multiplayer":{"kind":"turns","kit":"1.0.1"}` (kind `turns`, `realtime` or `custom`). `IrisGoRoom.start` must say the same id, **version**, kind, minPlayers and maxPlayers. A guest whose game version differs from the host's is refused, so raise `version` in both places when the game changes. Max is 2 to 8. **Min is 1** when one person can play it alone (against computer seats in `turns`, alone in `realtime`); that is recommended, because then anybody can try the game without finding friends. Use **min 2** when a lone player has nothing to do. `name`, `tagline` (one line, 80 characters) and `description` need Chinese (`zh-TW`) and English (`en`).
 5. Pictures: `icon.png` 512x512; `cover.png` and **1 to 3** `shot-N.png` at 1280x720 (16:9), each under 256 KB, real screenshots of different moments, each with its own `alt` text in zh-TW and en. Make them with the command in section 4 (`--shots out --size 1280x720 --at 5,40,over`): it writes the lobby and each moment in both languages while the players move by themselves; pick different ones, copy them to `listing/`, and write the alt text for what you see.
 6. `CREDITS.md`: one line for every file or library, with who made it, where it is from and the licence. Example:
    ```
    - game/index.html, game/rules.js: own work (written with an AI tool)
-   - game/irisgo-room.js: the IrisGo multiplayer kit 1.0.0, copied unchanged, Irixion Corp., MIT
+   - game/irisgo-room.js: the IrisGo multiplayer kit 1.0.1, copied unchanged, Irixion Corp., MIT
    - listing/*.png: own work (screenshots and a drawn icon)
    ```
    Anything from somebody else (an image, a sound, a font, a library) gets its source and its licence, and only MIT, BSD, Apache-2.0, ISC, CC0 is allowed.
+
+- The game folder holds only `game/`, `listing/`, `CREDITS.md` and, if you want, `test/`. Notes, pictures for yourself and `out/` go somewhere else: the checker stops on anything else (`E_LAYOUT_EXTRA`).
+- `listing.json` needs `madeBy`: the name of the person who made the game, as they want it shown. The examples say `YOUR NAME HERE`; the checker stops while that text is still there. Do not use the name of the examples' authors.
+- Do not copy the example's `game/build.js`: `node tools/build-number.mjs` writes your own (a copied one carries the example's day count, so your first number is 02, not 01).
+- A turns game: the test players choose at once, so no picture shows the screen where somebody is still choosing. Add `--lag 1500` to the picture command (every message takes 1.5 s; the choosing screen stays long enough to photograph).
+- Three window sizes: 924x695 (the App when it opens) and 960x600 show everything; at 812x495 (a 1080p laptop at 150%) every button of the title, lobby, pause and end screen can be reached without scrolling the whole page, and the game can be played. Look at all three (`--size 924x695`, `--size 960x600`, `--size 812x495`). The kit's own lobby and cards fit them.
+- The kit's game-over card shows only the `summary` of your result (no names, no board) and lies over the last move. Leave the person time to see the last move before the game says it is over (for example a few seconds of your own "reveal" step), and put what matters in `summary`.
 7. `node tools/build-number.mjs --dir my-game` writes `game/build.js` (the version from `listing.json`, then a build number: the date in Taipei plus two digits counting that day's builds from 01). The examples show it small in a corner of the opening screen; copy that bit of the example's page. Never edit `build.js` by hand and never write a date into the game yourself. Run it again after the last change to `game/`; the check only shows a reminder if it is missing.
 
 - The game-over card has a button "See the final screen" (zh 「看最後的畫面」): it hides the card so the person can look at the board; the game stays over and `api.choose` does nothing. A small "Result" (zh 「結果」) button in the kit's bar brings the card back. Nothing about it is sent to the others, and a new match, leaving or any other card resets it. Do not build your own for this.
@@ -83,7 +90,7 @@ Custom games (`kind: "custom"`, only when neither `turns` nor `realtime` fits; t
 - `mount` (an element you create) needs a height, or the game area is 0 px high and you see only the bar. Example: `#game { position: fixed; inset: 0; }` (the kit's own bar is drawn over it).
 - The kit's bar is 40 px high; its cards (waiting, reconnecting, room ended, game error) sit at `z-index: 50`: keep your own layers below that.
 - The kit's pause key is `P`: do not use it for the game (in a room the kit pauses on it).
-- After Leave the kit goes back to the lobby and calls `setup` again. If the game cannot be rebuilt cheaply, reload the page on the second `setup`.
+- `setup` runs again on the same page after Leave, for a new match in the same room, and when a guest comes back after a lost connection. In the last case the host kept that player's state, so ask the host for it instead of starting from zero. If the game cannot be rebuilt cheaply, reload the page on the second `setup`.
 - When the host presses Leave or closes the page, guests see "The host left, so the room has ended." at once (a crash or a lost connection takes about 60 s). To let the guests play on instead, give `onHostLeft(reason, api)` to `IrisGoRoom.start` and return `true`: no card is shown, `tick` keeps running, `api.hostGone` is `true`, `api.send` does nothing and `api.finish(result)` ends the game for that guest. Do not hide the kit's card with CSS and do not poll `status().ended`.
 - Send at most about 10 messages a second (use the `key` argument of `api.send` so newer messages replace queued ones); other players should be drawn about 150 to 300 ms behind what the host has, and your own player at once.
 - For the stand-still counts of `play --measure` and `--holes`, call `api.drawn(seat, x, y)` each time you draw another player (x and y are the position you drew; the call does nothing otherwise). Without it the tools say that they cannot count.
@@ -118,7 +125,7 @@ Every option of `npm run play`:
 | `--lag N`, `--jitter N` | milliseconds each way, and random extra milliseconds (default 0) |
 | `--holes [guest\|host]` | a Wi-Fi that pauses 170 ms every 520 ms on player 2 (or the host), like a busy radio; with `--measure`, realtime games and custom games that call `api.drawn` print how often the other players stood still per 10 s |
 | `--lang zh\|en` | the language the players see; `--shots` takes both unless you give one |
-| `--size WxH` | window size of every player (default 960x600; use 1280x720 for listing pictures) |
+| `--size WxH` | window size of every player (default 960x600; look at 924x695, 960x600 and 812x495; use 1280x720 for listing pictures) |
 | `--shots <dir>` | pictures, then stop: `<lang>-lobby.png`, then `<lang>-<moment>.png` for each moment in `--at`, player 1's view (`--each`: every player's view, `-p2`, `-p3`). The players move by themselves with the game's `testInput` (realtime) or `bot`/`legal` (turns) |
 | `--at 5,40,90,over` | the moments for `--shots`: seconds after the start, or `over` = when the game has ended (default: `--wait`) |
 | `--wait N` | seconds before the one picture when `--at` is not given (default 6) |

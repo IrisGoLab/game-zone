@@ -13,7 +13,7 @@
     "zh-TW": "示範用的多人自訂訊息遊戲。每位玩家在同一片田裡走動，一起撿起隨機出現的燈籠，限時 20 秒。可以單人玩，也可以開房間，2 到 4 個人一起玩。房主離開時，其他玩家可以自己繼續撿。",
     "en": "A sample multiplayer game with its own messages (kind custom). Everybody walks around one field and the team picks up lanterns that appear at random, for 20 seconds. Play alone, or open a room for 2 to 4 people. If the host leaves, the others can keep picking on their own."
   },
-  "madeBy": "IrisGo",
+  "madeBy": "YOUR NAME HERE",
   "players": {
     "min": 1,
     "max": 4
@@ -21,7 +21,7 @@
   "network": "friends",
   "multiplayer": {
     "kind": "custom",
-    "kit": "1.0.0"
+    "kit": "1.0.1"
   },
   "input": [
     "keyboard",

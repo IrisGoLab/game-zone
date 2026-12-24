@@ -1,6 +1,6 @@
 {
   "name": "irisgo-game-kit",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "IrisGo multiplayer room kit: the kit file, a test room server, a local player and the checker",
   "scripts": {
     "play": "node tools/play.mjs",

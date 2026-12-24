@@ -5,5 +5,12 @@
     "connectOrigins": [
       "wss://game-relay-staging.irisgo.xyz"
     ]
+  },
+  "1.0.1": {
+    "sha256": "1afe00d870dd7795cb357d9ecfda8bca6a5cd4c7163074385cd0c02730eda535",
+    "status": "released",
+    "connectOrigins": [
+      "wss://game-relay-staging.irisgo.xyz"
+    ]
   }
 }

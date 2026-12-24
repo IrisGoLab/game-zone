@@ -13,7 +13,7 @@
     "zh-TW": "示範用的多人回合制遊戲。每輪大家同時暗中選一張牌，一起翻開：沒有人和你出一樣、而且最小的那張牌，拿走本輪獎勵。可以單人對電腦，也可以開房間，2 到 4 個人一起玩。",
     "en": "A sample turn-based multiplayer game. Each round everyone secretly picks one card and all are revealed together: the lowest card that nobody else played wins the prize. Play alone against the computer, or open a room for 2 to 4 people."
   },
-  "madeBy": "IrisGo",
+  "madeBy": "YOUR NAME HERE",
   "players": {
     "min": 1,
     "max": 4
@@ -21,7 +21,7 @@
   "network": "friends",
   "multiplayer": {
     "kind": "turns",
-    "kit": "1.0.0"
+    "kit": "1.0.1"
   },
   "input": [
     "mouse",

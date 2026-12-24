@@ -75,7 +75,7 @@ const HELP = `npm run play -- --dir <game folder> --players 3 [options]
   --lag N              slow network: N ms each way (default 0)         --jitter N   random extra ms each way (default 0)
   --holes [guest|host] a Wi-Fi that pauses 170 ms every 520 ms on player 2 (or the host): what a busy radio does. Try it on every realtime game (and every custom game that calls api.drawn).
   --lang zh|en         the language the players see. With --shots: both languages are shot unless you give one.
-  --size WxH           window size of every player (default 960x600; listing pictures are 1280x720)
+  --size WxH           window size of every player (default 960x600; also look at 924x695 and 812x495; listing pictures are 1280x720)
   --shots <dir>        take listing pictures and stop: the lobby, then every moment in --at, in both languages, player 1's view
                        (--each: every player's view). The players move by themselves (the game's testInput or bot).
                        Files: <dir>/<lang>-lobby.png, <lang>-<moment>.png (moment = 5s, 40s, over; --each adds -p2, -p3).
