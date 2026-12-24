@@ -1,0 +1,258 @@
+/* Mahjong rooms. Our own look: ink-blue table, amber accents, cream tiles. */
+:root {
+  --bg: #131c29;
+  --panel: #1c2838;
+  --panel-2: #243349;
+  --line: #33455f;
+  --text: #eef1f5;
+  --muted: #9fb0c6;
+  --accent: #f2b84b;
+  --accent-ink: #2a1d00;
+  --good: #4cc38a;
+  --bad: #ff8a7a;
+  --tw: 28px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+body { min-height: 100dvh; }
+#app { max-width: 1180px; margin: 0 auto; padding: 10px 10px 28px; }
+h1 { font-size: 1.35rem; margin: 0 0 8px; }
+h2 { font-size: 1.1rem; margin: 20px 0 6px; color: var(--accent); }
+h3 { font-size: 1rem; margin: 14px 0 4px; }
+p { margin: 8px 0; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+code { background: #0e1520; padding: 1px 5px; border-radius: 4px; font-size: 0.9em; }
+button, input { font: inherit; }
+button { cursor: pointer; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); border-radius: 10px; padding: 8px 14px; min-height: 40px; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; width: 100%; min-height: 48px; font-size: 1.05rem; }
+button.link { background: none; border: 0; color: var(--accent); padding: 0; min-height: 0; text-decoration: underline; }
+button.ghost { background: transparent; }
+input { background: #0e1520; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 44px; width: 100%; }
+.field { display: block; margin: 10px 0; }
+.field > span { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+.row { display: flex; gap: 8px; align-items: flex-end; }
+.row .field { flex: 1; margin: 0; }
+.link-row { align-items: stretch; margin: 10px 0 4px; }
+.link-row input { flex: 1; font-size: 0.9rem; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; max-width: 460px; margin: 6vh auto 0; position: relative; }
+.card.wide { max-width: 780px; }
+.fine { color: var(--muted); font-size: 0.85rem; }
+.fine.warn { color: var(--accent); }
+.error { color: var(--bad); background: #3a1d1d; border-radius: 10px; padding: 8px 12px; }
+.seats { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 6px; }
+.seats li { background: var(--panel-2); border-radius: 10px; padding: 8px 12px; }
+.tag { font-style: normal; font-size: 0.72rem; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; margin-left: 6px; white-space: nowrap; }
+.tag.you { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.tag.away { color: var(--bad); border-color: var(--bad); }
+
+/* Table: a square felt seen from above. You sit at the bottom; play goes round counter-clockwise:
+   下家 on your right, 對家 across, 上家 on your left. Discards lie in the middle (海底).
+   Base sizes are the phone / short-window layout; the "roomy" block turns side and top tiles
+   to face their owners. */
+.bar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 2px 2px 8px; font-size: 0.92rem; color: var(--muted); }
+.bar b { color: var(--text); letter-spacing: 0.06em; }
+.bar .grow { flex: 1; }
+.bar button { min-height: 34px; padding: 4px 12px; }
+.felt {
+  --rw: 22px;
+  --rh: calc(var(--rw) * 4 / 3);
+  --sw: var(--rw);
+  --sh: var(--rh);
+  --rows: 3;
+  --nr: 6; /* discards in a row of the top and bottom rivers */
+  --ns: 6; /* discards in a column of the left and right rivers */
+  --side: 56px;
+  display: grid;
+  grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
+  grid-template-areas: "top top top" "left pond right" "me me me";
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 22px;
+  border: 4px solid #4a3522;
+  background: radial-gradient(ellipse at 50% 45%, #1d4f4a 0%, #16403f 55%, #112f33 100%);
+  box-shadow: inset 0 0 0 2px rgba(242, 184, 75, 0.28), inset 0 0 60px rgba(0, 0, 0, 0.35), 0 12px 30px rgba(0, 0, 0, 0.4);
+}
+.seat { background: rgba(7, 18, 22, 0.38); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 14px; padding: 6px 8px; min-width: 0; }
+.seat.turn { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 0 18px rgba(242, 184, 75, 0.45); }
+.seat header { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; font-size: 0.92rem; }
+.seat header .where { margin-left: auto; color: var(--muted); font-size: 0.78rem; }
+.who { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 9em; }
+.wind { display: inline-flex; align-items: center; gap: 2px; background: var(--panel-2); border-radius: 8px; padding: 0 7px; font-weight: 700; }
+.wind.dealer { background: var(--accent); color: var(--accent-ink); }
+.wind small { font-size: 0.68rem; }
+.shown, .hand, .actions { display: flex; flex-wrap: wrap; gap: 2px; align-items: flex-end; }
+.shown { gap: 2px 8px; }
+.meld { display: inline-flex; gap: 1px; }
+.tile { display: inline-block; width: var(--tw); aspect-ratio: 3 / 4; line-height: 0; flex: none; }
+.tile-svg { width: 100%; height: 100%; display: block; }
+.tile.fresh { outline: 3px solid var(--accent); outline-offset: 0; border-radius: 5px; box-shadow: 0 0 10px 2px rgba(242, 184, 75, 0.8); position: relative; z-index: 1; animation: newest 1.6s ease-in-out infinite; }
+@keyframes newest { 50% { box-shadow: 0 0 2px 0 rgba(242, 184, 75, 0.5); } }
+.tile.called { outline: 3px solid var(--good); border-radius: 5px; }
+.tag.human { color: var(--good); border-color: var(--good); }
+
+/* Opponents: backs along the table edge, melds and flowers beside them. */
+.opp { --tw: 12px; }
+.opp.top { grid-area: top; }
+.opp.left { grid-area: left; }
+.opp.right { grid-area: right; }
+.opp .hold { display: flex; gap: 4px 8px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.opp .backs { display: flex; align-items: center; }
+.opp .backs .row { display: none; gap: 1px; }
+.opp .backs .count { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: 0.8rem; }
+.opp.top .backs .row { display: flex; }
+.opp.top .backs .count { display: none; }
+.opp.left .where, .opp.right .where { display: none; }
+.opp.left, .opp.right { padding: 4px; }
+.opp.left header, .opp.right header { flex-direction: column; align-items: flex-start; font-size: 0.78rem; }
+.opp.left .who, .opp.right .who { max-width: 100%; }
+.opp.left .tag, .opp.right .tag { margin-left: 0; font-size: 0.66rem; padding: 0 5px; white-space: normal; text-align: center; border-radius: 8px; line-height: 1.3; }
+.opp.left .hold, .opp.right .hold { flex-direction: column; align-items: flex-start; }
+.opp.left .shown, .opp.right .shown { gap: 4px; }
+
+/* The middle: four rivers around the round info. */
+.pond {
+  grid-area: pond;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto;
+  grid-template-areas: ". rtop ." "rleft info rright" ". rme .";
+  gap: 4px;
+  min-width: 0;
+  padding: 6px;
+  border-radius: 16px;
+  border: 1px solid rgba(242, 184, 75, 0.22);
+  background: repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.025) 0 6px, transparent 6px 12px), rgba(5, 14, 18, 0.22);
+  --tw: var(--rw);
+  align-content: center;
+}
+.river { display: flex; gap: 1px; align-content: flex-start; }
+.r-me { grid-area: rme; flex-flow: row wrap; width: calc(var(--nr) * var(--rw) + (var(--nr) - 1) * 1px); min-height: calc(var(--rows) * var(--rh) + (var(--rows) - 1) * 1px); align-self: start; justify-self: center; }
+.r-top { grid-area: rtop; flex-flow: row-reverse wrap-reverse; width: calc(var(--nr) * var(--rw) + (var(--nr) - 1) * 1px); min-height: calc(var(--rows) * var(--rh) + (var(--rows) - 1) * 1px); align-self: end; justify-self: center; }
+.r-left { grid-area: rleft; flex-flow: column wrap-reverse; height: calc(var(--ns) * var(--sh) + (var(--ns) - 1) * 1px); min-width: calc(var(--rows) * var(--sw) + (var(--rows) - 1) * 1px); justify-self: end; align-self: center; }
+.r-right { grid-area: rright; flex-flow: column-reverse wrap; height: calc(var(--ns) * var(--sh) + (var(--ns) - 1) * 1px); min-width: calc(var(--rows) * var(--sw) + (var(--rows) - 1) * 1px); justify-self: start; align-self: center; }
+.info { grid-area: info; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; text-align: center; min-width: 0; font-size: 0.78rem; color: var(--muted); line-height: 1.25; }
+.info b { color: var(--text); }
+.round-line { color: var(--text); font-weight: 600; white-space: nowrap; }
+.turn-line { color: var(--accent); min-height: 1.25em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compass { position: relative; width: 66px; height: 66px; flex: none; }
+.compass i { position: absolute; width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 0.82rem; background: rgba(0, 0, 0, 0.32); border: 1px solid var(--line); color: var(--muted); }
+.compass i small { position: absolute; top: -6px; right: -6px; background: var(--accent); color: var(--accent-ink); border-radius: 6px; font-size: 0.58rem; line-height: 1; padding: 1px 2px; }
+.compass i.dealer { border-color: var(--accent); }
+.compass i.lit { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); box-shadow: 0 0 12px 2px rgba(242, 184, 75, 0.7); }
+.compass .c-top { left: 21px; top: 0; }
+.compass .c-left { left: 0; top: 21px; }
+.compass .c-right { right: 0; top: 21px; }
+.compass .c-me { left: 21px; bottom: 0; }
+.compass .round { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.3rem; color: rgba(242, 184, 75, 0.85); pointer-events: none; }
+
+/* Your seat: status, buttons and hand sit under the table middle, never over it. */
+.seat.me { grid-area: me; --tw: max(33px, calc((100vw - 74px) / 9.3)); }
+.seat.me header { margin-bottom: 2px; }
+.seat.me header .shown { --tw: 22px; margin-left: auto; }
+.status { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: baseline; margin: 2px 0; min-height: 1.5em; font-size: 0.92rem; }
+.status.mine strong { color: var(--accent); }
+.status .last { color: var(--muted); font-size: 0.85rem; }
+.hand { gap: 6px 2px; margin-top: 4px; padding-top: 14px; }
+button.hand-tile { padding: 0; border: 0; background: none; min-height: 0; border-radius: 6px; transition: transform 0.08s; }
+button.hand-tile:disabled { cursor: default; opacity: 1; }
+button.hand-tile.drawn { margin-left: 10px; }
+button.hand-tile.selected { transform: translateY(-12px); outline: 3px solid var(--accent); }
+button.hand-tile.hinted { outline: 3px dashed var(--good); }
+.actions { gap: 8px; margin-top: 4px; min-height: 44px; align-items: center; }
+.opt { display: inline-flex; align-items: center; gap: 6px; font-size: 1.05rem; min-height: 46px; --tw: 22px; }
+.opt-win { background: #c5412f; border-color: #c5412f; }
+.opt-pong, .opt-kong, .opt-ckong, .opt-akong, .opt-chow, .opt-throw { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.opt.hinted { outline: 3px dashed var(--good); outline-offset: 2px; }
+.hint { background: #173326; border: 1px solid #2c6a4c; border-radius: 10px; padding: 6px 12px; margin: 6px 0 0; }
+
+/* Wide windows (also a phone held sideways): your header, status and buttons share one line. */
+@media (min-width: 721px) {
+  .seat.me { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px; align-items: center; }
+  .seat.me header { grid-column: 1; margin: 0; }
+  .seat.me .status { grid-column: 2; margin: 0; }
+  .seat.me .actions { grid-column: 3; margin: 0; }
+  .seat.me .hint, .seat.me .hand { grid-column: 1 / -1; }
+}
+
+/* Roomy windows: side and top tiles are turned to face their owners, as on a real table. */
+@media (min-width: 721px) and (min-height: 521px) {
+  .felt { --rw: clamp(17px, 3.6vh, 38px); --sw: var(--rh); --sh: var(--rw); --side: clamp(110px, 12vw, 150px); gap: 8px; padding: 10px; min-height: calc(100dvh - 100px); }
+  .seat { padding: 8px 10px; }
+  .opp { --tw: clamp(13px, 1.9vh, 18px); }
+  .opp.left, .opp.right { padding: 8px; }
+  .opp.left header, .opp.right header { font-size: 0.85rem; }
+  .opp.left .tag, .opp.right .tag { font-size: 0.7rem; }
+  .opp.top .backs .row { --tw: clamp(16px, 2.4vh, 22px); }
+  .opp.left .backs .row, .opp.right .backs .row { display: flex; flex-direction: column; }
+  .opp.left .backs .count, .opp.right .backs .count { display: none; }
+  .opp.left .hold, .opp.right .hold { flex-direction: row; align-items: flex-start; flex-wrap: nowrap; }
+  .opp.right .hold { flex-direction: row-reverse; }
+  .opp.left .shown, .opp.right .shown { flex-direction: column; align-items: flex-start; }
+  .opp.right .shown { align-items: flex-end; }
+  .opp.left .meld, .opp.right .meld { flex-direction: column; }
+  .tile.rot-cw, .tile.rot-ccw { position: relative; width: calc(var(--tw) * 4 / 3); height: var(--tw); aspect-ratio: auto; }
+  .tile.rot-cw .tile-svg, .tile.rot-ccw .tile-svg { position: absolute; left: 50%; top: 50%; width: var(--tw); height: calc(var(--tw) * 4 / 3); }
+  .tile.rot-cw .tile-svg { transform: translate(-50%, -50%) rotate(90deg); }
+  .tile.rot-ccw .tile-svg { transform: translate(-50%, -50%) rotate(-90deg); }
+  .tile.rot-flip { transform: rotate(180deg); }
+  .compass { width: 84px; height: 84px; }
+  .compass i { width: 28px; height: 28px; }
+  .compass .c-top, .compass .c-me { left: 28px; }
+  .compass .c-left, .compass .c-right { top: 28px; }
+  .info { font-size: 0.9rem; gap: 5px; }
+  .seat.me { --tw: clamp(30px, calc((100vw - 96px) / 17.8), 54px); }
+  .seat.me header .shown { --tw: 30px; }
+}
+/* Phone held sideways: little height, so one row of hand, one line for your seat, longer side rivers. */
+@media (min-width: 721px) and (max-height: 520px) {
+  .felt { --rw: 16px; --rows: 2; --nr: 9; --ns: 4; --side: 92px; gap: 3px; padding: 3px; border-width: 3px; }
+  #app { padding-top: 2px; padding-bottom: 4px; }
+  .bar { padding: 0 2px 2px; font-size: 0.85rem; gap: 6px 10px; }
+  .bar button { min-height: 26px; padding: 0 10px; font-size: 0.9rem; }
+  .seat { padding: 3px 8px; }
+  .pond { padding: 3px 6px; gap: 2px; }
+  .seat.me { --tw: clamp(33px, calc((100vw - 90px) / 17.8), 36px); }
+  .hand { padding-top: 6px; margin-top: 0; }
+  .actions { min-height: 0; }
+  .compass { width: 54px; height: 54px; }
+  .compass i { width: 20px; height: 20px; font-size: 0.72rem; }
+  .compass .c-top, .compass .c-me { left: 17px; }
+  .compass .c-left, .compass .c-right { top: 17px; }
+  .compass .round { font-size: 1rem; }
+  .turn-line { display: none; }
+  .info { gap: 2px; }
+  .opp.top .hold { margin-top: 0; }
+  .opp.top { display: flex; align-items: center; gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button.hand-tile { transition: none; }
+  .tile.fresh { animation: none; }
+}
+
+/* Overlays */
+.overlay { position: fixed; inset: 0; background: rgba(8, 12, 18, 0.72); overflow: auto; padding: 12px; z-index: 5; }
+.overlay .card { margin: 4vh auto; }
+.close { position: sticky; top: 0; float: right; z-index: 1; }
+.tai { border-collapse: collapse; margin: 10px 0; min-width: 240px; }
+.tai td, .tai th { padding: 5px 14px 5px 0; text-align: left; border-bottom: 1px solid var(--line); }
+.tai td:last-child, .tai th:last-child { text-align: right; padding-right: 0; font-variant-numeric: tabular-nums; }
+.tai tfoot th { color: var(--accent); font-size: 1.15rem; border-bottom: 0; }
+.finals { display: grid; gap: 6px; margin: 12px 0; --tw: 26px; }
+.final { background: var(--panel-2); border-radius: 10px; padding: 6px 10px; }
+.final.winner { outline: 2px solid var(--accent); }
+.final header { display: flex; gap: 6px; align-items: center; font-size: 0.9rem; margin-bottom: 4px; }
+.rules table { border-collapse: collapse; width: 100%; font-size: 0.92rem; margin: 8px 0; }
+.rules th, .rules td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+.rules th { background: var(--panel-2); }
+.rules li { margin: 4px 0; }
+.rules .sub { color: var(--muted); margin: 2px 0 0 4px; }
+
+@media (max-width: 720px) {
+  #app { padding: 6px 6px 24px; }
+  .card { padding: 14px; margin-top: 3vh; }
+  .rules table { font-size: 0.82rem; }
+}
