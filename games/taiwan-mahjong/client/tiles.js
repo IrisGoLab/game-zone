@@ -132,3 +132,95 @@ export function newestDiscardSeat(game) {
   const list = game.players[last.seat].discards;
   return list.length > 0 && list[list.length - 1].claimedBy === undefined ? last.seat : null;
 }
+
+// ── Sounds ───────────────────────────────────────────────────────────────────
+// Made here from sines and noise: no audio files, nothing from any game. Plain functions, no
+// page (test/sound.test.mjs checks them); app.js plays what they return.
+
+export const SOUND_NAMES = ["deal", "draw", "discard", "chow", "pong", "kong", "flower", "turn", "tick", "win", "drawGame"];
+/** Chow, pong and kong are one sound at three pitches, a fourth apart or so. */
+const MELD_PITCH = { chow: 392, pong: 587, kong: 880 };
+
+/** The samples of one sound, mono, between -1 and 1. */
+export function soundSamples(name, rate = 22050) {
+  let seed = 7;
+  const noise = () => {
+    seed = (seed * 48271) % 2147483647;
+    return (seed / 2147483647) * 2 - 1;
+  };
+  const length = { deal: 0.75, draw: 0.11, discard: 0.14, chow: 0.34, pong: 0.34, kong: 0.34, flower: 0.36, turn: 0.3, tick: 0.05, win: 0.95, drawGame: 0.75 }[name];
+  if (length === undefined) throw new Error(`no sound called ${name}`);
+  const out = new Float32Array(Math.round(length * rate));
+  /** A struck or sung note from `at` seconds: a sine that dies away in about `decay` seconds. */
+  const tone = (at, hz, decay, level) => {
+    for (let i = Math.round(at * rate); i < out.length; i += 1) {
+      const t = i / rate - at;
+      out[i] += level * Math.min(1, t / 0.004) * Math.exp(-t / decay) * Math.sin(2 * Math.PI * hz * t);
+    }
+  };
+  /** A burst of noise; `soft` (0 to 1) takes the edge off. */
+  const hiss = (at, decay, level, soft = 0, attack = 0.001) => {
+    let last = 0;
+    for (let i = Math.round(at * rate); i < out.length; i += 1) {
+      const t = i / rate - at;
+      last = last * soft + noise() * (1 - soft);
+      out[i] += level * Math.min(1, t / attack) * Math.exp(-t / decay) * last;
+    }
+  };
+  /** A tile meeting wood: a click and a short hollow ring. */
+  const clack = (at, level) => {
+    hiss(at, 0.006, level);
+    tone(at, 1850, 0.012, level * 0.6);
+    tone(at, 720, 0.02, level * 0.5);
+  };
+
+  if (name === "deal") for (let i = 0; i < 16; i += 1) clack(i * 0.04 + Math.abs(noise()) * 0.02, 0.2 + Math.abs(noise()) * 0.2);
+  else if (name === "draw") hiss(0, 0.04, 1.1, 0.75, 0.02);
+  else if (name === "discard") clack(0, 0.75);
+  else if (Object.hasOwn(MELD_PITCH, name)) {
+    clack(0, 0.45);
+    clack(0.07, 0.45);
+    tone(0.07, MELD_PITCH[name], 0.09, 0.45);
+    tone(0.07, MELD_PITCH[name] * 1.5, 0.06, 0.2);
+  } else if (name === "flower") {
+    tone(0, 1319, 0.09, 0.3);
+    tone(0.07, 1760, 0.09, 0.3);
+    tone(0.14, 2637, 0.07, 0.2);
+  } else if (name === "turn") {
+    tone(0, 659, 0.08, 0.4);
+    tone(0.1, 988, 0.1, 0.4);
+  } else if (name === "tick") tone(0, 1200, 0.01, 0.5);
+  else if (name === "win") {
+    [523, 659, 784, 1047].forEach((hz, i) => tone(i * 0.12, hz, i === 3 ? 0.25 : 0.14, 0.3));
+    tone(0.36, 1568, 0.2, 0.15);
+  } else {
+    tone(0, 262, 0.18, 0.4);
+    tone(0.22, 175, 0.25, 0.45);
+  }
+  // No click at the cut, and never past full scale.
+  const fade = Math.round(0.008 * rate);
+  for (let i = 0; i < out.length; i += 1) out[i] = Math.max(-1, Math.min(1, out[i] * Math.min(1, (out.length - 1 - i) / fade)));
+  return out;
+}
+
+const EVENT_SOUND = { draw: "draw", discard: "discard", chow: "chow", pong: "pong", kong: "kong", akong: "kong", ckong: "kong", flower: "flower", win: "win", drawGame: "drawGame" };
+
+/**
+ * What to play for a new view, given what was heard so far. Each event sounds once. With
+ * nothing heard yet (the page just sat down or came back) or `stale` (the link was down for
+ * a while), nothing plays: what was missed stays missed.
+ */
+export function newSounds(heard, view, stale = false) {
+  const game = view.game;
+  const same = heard !== null && heard.hand === view.hand;
+  const seq = Math.max(same ? heard.seq : 0, game?.events ?? 0);
+  const mine = view.phase === "playing" && game.waitingFor.includes(view.you) && !view.seats[view.you].auto;
+  const turn = mine ? view.clock.id : (heard?.turn ?? null);
+  const names = [];
+  if (heard !== null && !stale && game) {
+    if (!same) names.push("deal");
+    for (const e of game.recent) if (e.seq > (same ? heard.seq : 0) && EVENT_SOUND[e.type]) names.push(EVENT_SOUND[e.type]);
+    if (mine && view.clock.id !== heard.turn) names.push("turn");
+  }
+  return { names, heard: { hand: view.hand, seq, turn } };
+}

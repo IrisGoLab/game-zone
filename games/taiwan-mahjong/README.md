@@ -43,6 +43,8 @@ node e2e/play.mjs      # three headless browsers and one AI seat: invite, a whol
 node e2e/android.mjs   # one more player from an Android emulator's Chrome (see the file's header)
 node e2e/solo.mjs      # builds the single file and plays two hands from disk with the network off
 node e2e/seating.mjs   # the seating log: link copied, phone joins, tab closed, back, Ctrl+C
+node e2e/clock.mjs     # time limit and sounds: screenshots, the pre-1.1 page, a recording (needs ffmpeg)
+node e2e/layout.mjs    # the most crowded tables at 960x600 and 1440x900: all on screen, nothing overlapping
 ```
 
 They start their own server on 127.0.0.1 and stop it when they finish; `solo.mjs` uses no
@@ -78,8 +80,12 @@ How it fits together:
 - The server holds the whole hand; each browser gets only its own tiles and what is face up.
 - There are no timers on the server. AI seats and takeovers advance when any player's poll
   arrives, so a room with nobody watching does nothing.
-- A person always answers a discard before an AI seat does, however long they take. An AI
+- A person always answers a discard before an AI seat does, within their time limit. An AI
   seat then waits a short, varied pause before a chow, pong, kong or win.
+- Whoever opened the table sets the time per move (6, 10, 15 or 20 s, `CLOCK` in room.mjs). The room checks it
+  when a request arrives: there is still no timer. Two run-outs in a row on one's own turn hand the seat to the
+  computer until its player presses 我回來了.
+- Sounds are synthesised in the page (`soundSamples` in client/tiles.js); there are no audio files.
 - A seat belongs to a random token kept in that browser's storage. Closing the tab turns the
   seat over to the AI; opening the same link in the same browser takes it back.
 - Every room has a seed, but the wall is not dealt from it: the shuffle takes every position from

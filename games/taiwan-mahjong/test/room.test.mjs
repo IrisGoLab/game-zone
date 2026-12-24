@@ -62,12 +62,12 @@ async function rigged(hands, { open = [], pace = PACE } = {}) {
 const throw5p = (r) => r.host({ op: "act", action: { type: "discard", kind: one("5p") } });
 const types = (view) => view.game.options.map((o) => o.type).sort();
 
-test("claim window: an AI seat that can win waits for the person who can pong, however long they take", async () => {
+test("claim window: an AI seat that can win waits for the person who can pong, for all of their time", async () => {
   const r = await rigged([EAST, PAIR, READY, NOTHING]);
   let view = await throw5p(r);
   assert.equal(view.game.phase, "claim");
-  // Twenty seconds go by. Both pages keep asking, the friend has not answered.
-  for (let i = 0; i < 10; i += 1) {
+  // Ten seconds go by, the whole limit. Both pages keep asking, the friend has not answered.
+  for (let i = 0; i < 5; i += 1) {
     clock += 2000;
     view = await r.host({ op: "sync" });
     assert.equal(view.phase, "playing", "the AI seat has not taken the tile");

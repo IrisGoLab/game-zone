@@ -5,7 +5,7 @@
 //   home ── 開房間 ──▶ table (lobby) ── 開始 ──▶ playing ──▶ result ── 下一局 ──▶ playing
 //   ?room=CODE ── 入座 ──▶ table          (a saved token for this room skips 入座)
 
-import { tileSvg, tileName, SIDES, SIDE_ZH, seatAt, riverTiles, newestDiscardSeat } from "./tiles.js";
+import { tileSvg, tileName, SIDES, SIDE_ZH, seatAt, riverTiles, newestDiscardSeat, soundSamples, newSounds } from "./tiles.js";
 
 const app = document.getElementById("app");
 const WIND = ["東", "南", "西", "北"];
@@ -52,7 +52,12 @@ const state = {
   overlay: null,
   rules: null,
   copied: false,
+  seconds: null, // the time limit picked before the room exists (the single-file game)
+  choices: [],
 };
+// Words added in 1.1 follow the system's language.
+const ZH = /^zh/i.test(navigator.language || "zh");
+const L = (zh, en) => (ZH ? zh : en);
 // Timings for the invite measurement (e2e reads them).
 const marks = (globalThis.mjMarks = { loaded: Date.now() });
 
@@ -90,8 +95,95 @@ function enter(data) {
   poll();
 }
 
+// ── Sound ────────────────────────────────────────────────────────────────────
+// Nothing is made until the first click, and the switch is not remembered.
+const sound = { on: true, ctx: null, out: null, buffers: new Map(), live: new Set(), next: 0 };
+function unlock() {
+  const Context = globalThis.AudioContext ?? globalThis.webkitAudioContext;
+  if (!sound.ctx && Context) {
+    sound.ctx = new Context();
+    // Sounds overlap (a claim, then your turn): turned down together so the sum does not clip.
+    sound.out = sound.ctx.createGain();
+    sound.out.gain.value = 0.7;
+    sound.out.connect(sound.ctx.destination);
+  }
+  if (sound.ctx?.state === "suspended") sound.ctx.resume();
+}
+addEventListener("pointerdown", unlock, true);
+addEventListener("keydown", unlock, true);
+
+function play(names) {
+  const ctx = sound.ctx;
+  // A suspended context would hold the sounds and let them all out at once later.
+  if (!sound.on || !ctx || ctx.state !== "running") return;
+  let at = Math.max(ctx.currentTime, Math.min(sound.next, ctx.currentTime + 0.8));
+  for (const name of names) {
+    if (!sound.buffers.has(name)) {
+      const samples = soundSamples(name, ctx.sampleRate);
+      const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
+      buffer.getChannelData(0).set(samples);
+      sound.buffers.set(name, buffer);
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = sound.buffers.get(name);
+    source.connect(sound.out);
+    source.onended = () => sound.live.delete(source);
+    sound.live.add(source);
+    source.start(at);
+    at += name === "deal" ? 0.75 : 0.16;
+  }
+  sound.next = at;
+}
+
+function hush() {
+  for (const source of sound.live) source.stop();
+  sound.live.clear();
+  sound.next = 0;
+}
+
+// ── The countdown ────────────────────────────────────────────────────────────
+// The room sends what is left; the page counts down by its own clock and is corrected by
+// every new view. Only the rings are touched, so nothing else on the screen is redrawn.
+let ends = new Map(); // seat -> { end, total }
+let ticked = "";
+let heard = null;
+let heardAt = 0;
+const STALE_MS = 4000;
+
+function paintClocks() {
+  const view = state.view;
+  if (!view?.clock) return;
+  const warnMs = view.clock.warn * 1000;
+  for (const el of app.querySelectorAll("[data-clock]")) {
+    const clock = ends.get(Number(el.dataset.clock));
+    if (!clock) continue;
+    const left = Math.max(0, clock.end - performance.now());
+    el.style.setProperty("--left", `${(left / clock.total) * 360}deg`);
+    el.classList.toggle("warn", left <= warnMs);
+    el.firstChild.textContent = left <= warnMs ? Math.ceil(left / 1000) : "";
+  }
+  const mine = ends.get(view.you);
+  if (!mine || state.error === OFFLINE) return;
+  const left = mine.end - performance.now();
+  const second = `${view.clock.id}:${Math.ceil(left / 1000)}`;
+  if (left > 0 && left <= warnMs && second !== ticked) {
+    ticked = second;
+    play(["tick"]);
+  }
+}
+setInterval(paintClocks, 100);
+
 function take(data) {
+  const now = performance.now();
+  const stale = now - heardAt > STALE_MS;
+  heardAt = now;
   if (data.same) return;
+  if (data.clock) {
+    ends = new Map(data.clock.turns.map((t) => [t.seat, { end: now + t.left, total: t.total }]));
+    const next = newSounds(heard, data, stale);
+    heard = next.heard;
+    play(next.names);
+  }
   const moved = state.view?.game?.events !== data.game?.events || state.view?.phase !== data.phase;
   state.view = data;
   if (moved) {
@@ -149,7 +241,7 @@ const actions = {
       const seed = params.get("seed") ?? undefined;
       const pace = params.has("pace") ? Number(params.get("pace")) : undefined;
       state.code = "";
-      enter(await call("create", { name: state.name, seed, pace }));
+      enter(await call("create", { name: state.name, seed, pace, seconds: state.seconds ?? undefined }));
       if (SOLO) take(await call("start"));
     }),
   join: () =>
@@ -161,6 +253,19 @@ const actions = {
       enter(await call("join", { name: state.name }));
     }),
   start: () => run(async () => take(await call("start"))),
+  back: () => run(async () => take(await call("back"))),
+  seconds: (el) => {
+    const seconds = Number(el.dataset.seconds);
+    if (state.screen === "table") return run(async () => take(await call("settings", { seconds })));
+    rememberName();
+    state.seconds = seconds;
+    render();
+  },
+  sound: () => {
+    sound.on = !sound.on;
+    if (!sound.on) hush();
+    render();
+  },
   hint: () =>
     run(async () => {
       state.hint = (await call("hint")).hint;
@@ -225,7 +330,7 @@ const actions = {
 };
 
 function act(action) {
-  return run(async () => take(await call("act", { action })));
+  return run(async () => take(await call("act", { action, turn: state.view.clock?.id ?? undefined })));
 }
 
 app.addEventListener("click", (event) => {
@@ -259,7 +364,18 @@ function render() {
   app.innerHTML = state.screen === "table" ? table() : state.screen === "join" ? joinScreen() : home();
   if (state.overlay === "invite" || state.view?.phase === "lobby") document.getElementById("link")?.setAttribute("value", inviteLink());
   if (state.screen === "table" && document.getElementById("link")) report("invite_shown");
+  paintClocks();
 }
+
+const secondsText = (n) => L(`${n} 秒`, `${n} s`);
+/** The time limit: buttons for whoever opened the table, plain text for everyone else. */
+function limitPicker(choices, current, mayChange) {
+  const label = L("出牌時限", "Time per move");
+  if (!mayChange) return `<p class="limit-row">${label} <b>${secondsText(current)}</b></p>`;
+  const buttons = choices.map((n) => `<button type="button" data-act="seconds" data-seconds="${n}" aria-pressed="${n === current}">${secondsText(n)}</button>`).join("");
+  return `<div class="limit-row" role="group" aria-label="${label}"><span>${label}</span>${buttons}</div>`;
+}
+const clockRing = (view, seat) => (view.clock?.turns.some((t) => t.seat === seat) ? `<span class="clock" data-clock="${seat}" role="timer" aria-label="${L("倒數", "Countdown")}"><b></b></span>` : "");
 
 const nameField = () =>
   `<label class="field"><span>你的名字</span><input id="name" maxlength="12" autocomplete="nickname" placeholder="例如：阿明" value="${esc(state.name)}"></label>`;
@@ -271,7 +387,7 @@ function home() {
     return `<section class="card">
       <h1>麻將房間 · 單機</h1>
       <p>這個檔案自己就能玩：你和三個電腦對手，不需要網路。</p>
-      <form data-submit="create">${nameField()}<button class="primary" data-act="create" type="submit">開始</button></form>
+      <form data-submit="create">${nameField()}${state.choices.length ? limitPicker(state.choices, state.seconds, true) : ""}<button class="primary" data-act="create" type="submit">開始</button></form>
       ${errorLine()}${noStakes}
       <p><button class="link" data-act="rules" type="button">看規則</button></p>
     </section>${overlay()}`;
@@ -312,7 +428,7 @@ function shownHand(game) {
 
 function seatName(view, seat, showHuman = false) {
   const s = view.seats[seat];
-  const tag = s.kind === "ai" ? `<em class="tag">電腦</em>` : s.away ? `<em class="tag away">離開中 · 電腦代打</em>` : showHuman && seat !== view.you ? `<em class="tag human">真人</em>` : "";
+  const tag = s.kind === "ai" ? `<em class="tag">電腦</em>` : s.auto ? `<em class="tag lapsed">${L("超時 · 電腦代打", "Timed out · computer playing")}</em>` : s.away ? `<em class="tag away">離開中 · 電腦代打</em>` : showHuman && seat !== view.you ? `<em class="tag human">真人</em>` : "";
   const you = seat === view.you ? `<em class="tag you">你</em>` : "";
   return `<span class="who">${esc(s.name)}</span>${you}${tag}`;
 }
@@ -367,7 +483,8 @@ function statusLine(view) {
   const last = game.recent.filter((e) => ["discard", "chow", "pong", "kong", "akong", "ckong"].includes(e.type)).at(-1);
   const lastText = last ? `<span class="last">${eventText(view, last)}</span>` : "";
   let now = "";
-  if (mine && game.phase === "act") now = "輪到你：點一張牌選起來，再點一次打出";
+  if (mine && view.seats[view.you].auto) now = L("超時了，電腦正在幫你打", "You ran out of time; the computer is playing for you");
+  else if (mine && game.phase === "act") now = "輪到你：點一張牌選起來，再點一次打出";
   else if (mine) now = `${esc(view.seats[game.discard?.seat ?? 0].name)} 打出 ${game.discard ? tileName(game.discard.kind) : "加槓的牌"}，你要不要？`;
   else if (waiting.length) now = `等 ${waiting.map((s) => esc(view.seats[s].name)).join("、")}${game.phase === "act" ? " 出牌" : " 回應"}`;
   return `<div class="status${mine ? " mine" : ""}"><strong>${now}</strong>${lastText}</div>`;
@@ -401,7 +518,7 @@ function opponent(view, seat, side) {
   const turn = game.waitingFor.includes(seat) ? " turn" : "";
   const hand = (p.hand ?? Array(p.count).fill(null)).map((k) => tile(k, rot)).join("");
   return `<section class="seat opp ${side}${turn}" data-seat="${seat}">
-    <header>${windBadge(game, seat)}${seatName(view, seat, true)}<span class="where">${SIDE_ZH[side]}</span></header>
+    <header>${windBadge(game, seat)}${seatName(view, seat, true)}${clockRing(view, seat)}<span class="where">${SIDE_ZH[side]}</span></header>
     <div class="hold">
       <div class="backs"><span class="row">${hand}</span><span class="count">${tile(null)}<b>× ${p.count}</b></span></div>
       <div class="shown">${melds(p, FACING[side])}${flowers(p, FACING[side])}</div>
@@ -428,12 +545,13 @@ function myArea(view) {
       return `<button class="tile hand-tile${drawn}${selected}${hint}" data-act="tile" data-index="${index}" data-kind="${kind}" type="button" aria-label="${tileName(kind)}"${myTurn ? "" : " disabled"}>${tileSvg(kind)}</button>`;
     })
     .join("");
+  const lapsed = view.phase === "playing" && view.seats[view.you].auto;
   const throwButton = myTurn && state.selected !== null ? `<button class="opt opt-throw" data-act="throw" type="button"><b>打出 ${tileName(hand[state.selected])}</b></button>` : "";
   const canHint = game.options.length > 0;
   return `<section class="seat me${game.waitingFor.includes(view.you) ? " turn" : ""}" data-seat="${view.you}">
-    <header>${windBadge(game, view.you)}${seatName(view, view.you)}<span class="shown">${melds(me)}${flowers(me)}</span></header>
+    <header>${windBadge(game, view.you)}${seatName(view, view.you)}${clockRing(view, view.you)}<span class="shown">${melds(me)}${flowers(me)}</span></header>
     ${statusLine(view)}
-    <div class="actions">${optionButtons(game)}${throwButton}${canHint ? `<button class="ghost" data-act="hint" type="button">提示</button>` : ""}</div>
+    <div class="actions">${lapsed ? `<button class="opt opt-back" data-act="back" type="button"><b>${L("我回來了", "I'm back")}</b></button>` : `${optionButtons(game)}${throwButton}${canHint ? `<button class="ghost" data-act="hint" type="button">提示</button>` : ""}`}</div>
     ${state.hint ? `<p class="hint" role="status">${esc(state.hint.text)}</p>` : ""}
     <div class="hand" id="hand">${tiles}</div>
   </section>`;
@@ -473,9 +591,11 @@ function table() {
   const top = `<header class="bar">
     <span class="room">${SOLO ? "單機" : `房間 <b>${esc(view.code)}</b>`}</span>
     ${game ? "" : "<span>還沒開始</span>"}
+    ${game && view.clock ? `<span>${L("出牌時限", "Time per move")} <b>${secondsText(view.clock.seconds)}</b></span>` : ""}
     <span class="grow"></span>
     ${SOLO ? "" : `<button data-act="invite" type="button">邀請</button>`}
     <button data-act="rules" type="button">規則</button>
+    <button data-act="sound" type="button" aria-pressed="${sound.on}">${sound.on ? L("聲音：開", "Sound: on") : L("聲音：關", "Sound: off")}</button>
   </header>`;
   if (!game) return `${top}${errorLine()}${lobby(view)}${overlay()}`;
   const you = view.you;
@@ -505,6 +625,7 @@ function lobby(view) {
     <h1>房間 ${esc(view.code)}</h1>
     ${linkBox()}
     ${seatList(view)}
+    ${view.clock ? limitPicker(view.clock.choices, view.clock.seconds, view.clock.host) : ""}
     <button class="primary" data-act="start" type="button">開始（空位由電腦代打）</button>
     <p class="fine">朋友晚點才到也沒關係：打開連結入座，就直接接手一個電腦的位子。</p>
     ${noStakes}
@@ -537,7 +658,8 @@ function result(view) {
     ${head}${tai}
     <div class="finals">${hands}</div>
     <p class="fine">下一局：${esc(view.seats[next.dealer].name)} 當莊${next.dealerStreak ? `（連 ${next.dealerStreak}）` : ""}，${WIND[next.roundWind]}風圈。沒有賭注，台數只是數字。</p>
-    <button class="primary" data-act="start" type="button">下一局</button>
+    <div class="next-hand">${view.clock ? limitPicker(view.clock.choices, view.clock.seconds, view.clock.host) : ""}
+    <button class="primary" data-act="start" type="button">下一局</button></div>
   </section></div>`;
 }
 
@@ -612,5 +734,12 @@ async function boot() {
     report("join_page_loaded");
   }
   render();
+  if (SOLO) {
+    const options = await call("options");
+    rememberName();
+    state.choices = options.choices;
+    state.seconds = options.seconds;
+    if (state.screen === "home") render();
+  }
 }
 boot();
