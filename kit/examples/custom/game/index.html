@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>燈籠田 / Lantern Field</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { --ir-bg: #1b1f3a; --ir-card: #2b3160; --ir-accent: #ffb454; --ir-accent-fg: #2a1600; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  /* build number: bottom right of the table-opening / lobby screens, hidden while a match is on and on the end card. game/build.js is made by tools/build-number.mjs */
+  #irisgo-build { position: fixed; right: 10px; bottom: 6px; z-index: 5; font: 11px/1.2 system-ui, sans-serif; color: #fff; opacity: .75; text-shadow: 0 0 3px rgba(0,0,0,.7); pointer-events: none; user-select: none; }
+  body:has(.ir-root[data-ir-phase=playing]) #irisgo-build, body:has(.ir-root[data-ir-phase=over]) #irisgo-build { display: none; }
+</style>
+</head>
+<body>
+<div id="irisgo-build" aria-hidden="true"></div>
+<script src="build.js"></script>
+<script>(function () { var b = window.IRISGO_BUILD, e = document.getElementById("irisgo-build"); if (b && e) e.textContent = "v" + b.version + " (" + b.build + ")"; })();</script>
+<script src="irisgo-room.js"></script>
+<script>
+// Lantern Field, a 'custom' game: everybody walks around one field and the team picks up lanterns together.
+// The kit gives the lobby, the seats, pause and the clock. The messages are ours: a guest sends where it stands (about 15 a second), the host
+// moves the world (lanterns, score, time) and sends it to everybody. Your own dot moves on your own page at once; the others are drawn
+// 300 ms in the past, between the two positions that surround that moment on the SENDER's clock (every position carries its own time, so a
+// Wi-Fi that holds messages for 0.2 s and then delivers them in a bunch does not make anybody stand still or jump). api.drawn tells the
+// test tools where we drew somebody. If the host leaves, onHostLeft lets a guest play on alone.
+(function () {
+  var T = IrisGoRoom.t;
+  var DURATION = 20, SPEED = 0.45, REACH = 0.06, DELAY = 300;      // seconds, field widths per second, pick-up distance, how far in the past others are drawn (ms)
+  var COLORS = ['#ffb454', '#6ee7b7', '#7cc4ff', '#f78fb3', '#c3a6ff', '#fff27a', '#ff8a65', '#b2f27c'];
+  var Z = {
+    score: { zh: '燈籠', en: 'Lanterns' }, left: { zh: '剩餘', en: 'Left' },
+    help: { zh: '← ↑ ↓ → 或 W A S D 走動，一起撿燈籠。P 暫停。', en: 'Walk with the arrow keys or W A S D and pick up lanterns together. P pauses.' },
+    alone: { zh: '房主離開了，你自己繼續撿。', en: 'The host left. Keep picking on your own.' }
+  };
+  var canvas, g, keys = {}, me = { x: 0.5, y: 0.5 };
+  var world = { t: 0, score: 0, lanterns: [], nextId: 1, spawnIn: 0.5 };      // the host's world; a guest keeps the last copy it got
+  var pos = {};                                                             // host: where each seat stands. guest: nothing
+  var seen = {};                                                            // per other seat: { off: our clock minus the sender's, a: [{ ts, x, y }] }  (ts = sender's seconds)
+  var sendIn = 0, worldIn = 0, wired = false, sent = 0;
+
+  function clamp(v) { return Math.max(0.02, Math.min(0.98, v)); }
+  function step(w, dt, where) {                                               // the world rules: the host runs them, and a guest alone runs them too
+    w.t += dt;
+    w.spawnIn -= dt;
+    if (w.spawnIn <= 0 && w.lanterns.length < 4) { w.spawnIn = 1.1; w.lanterns.push({ id: w.nextId++, x: 0.08 + Math.random() * 0.84, y: 0.1 + Math.random() * 0.8 }); }
+    w.lanterns = w.lanterns.filter(function (l) {
+      var hit = Object.keys(where).some(function (k) { var p = where[k]; return Math.hypot(p.x - l.x, p.y - l.y) < REACH; });
+      if (hit) w.score++;
+      return !hit;
+    });
+  }
+  function result() { return { summary: { zh: '團隊一共撿了 ' + world.score + ' 盞燈籠', en: 'The team picked up ' + world.score + ' lanterns' } }; }
+  function remember(seat, ts, x, y) {                                       // a position and the sender's time of it; the offset follows the fastest delivery, as the kit does
+    var q = seen[seat] || (seen[seat] = { off: null, a: [] }), o = performance.now() - ts * 1000;
+    q.off = q.off === null || Math.abs(o - q.off) > 1000 ? o : (o < q.off ? o : q.off + (o - q.off) * 0.02);
+    q.a.push({ ts: ts, x: x, y: y }); if (q.a.length > 40) q.a.shift();
+  }
+  function where(q, now) {                                                  // the position DELAY ms ago, glided between the two samples around it
+    var rt = (now - q.off) / 1000 - DELAY / 1000, a = q.a, i = 0;
+    if (rt <= a[0].ts) return a[0];
+    while (i < a.length - 1 && a[i + 1].ts <= rt) i++;
+    var p = a[i], n = a[Math.min(i + 1, a.length - 1)], k = n.ts > p.ts ? Math.max(0, Math.min(1, (rt - p.ts) / (n.ts - p.ts))) : 0;
+    return { x: p.x + (n.x - p.x) * k, y: p.y + (n.y - p.y) * k };
+  }
+
+  IrisGoRoom.start({
+    kind: 'custom', id: 'lantern-field', version: '1.0.0', title: { zh: '燈籠田', en: 'Lantern Field' },
+    minPlayers: 1, maxPlayers: 4, hz: 30,
+    setup: function (root) {
+      root.innerHTML = '<canvas></canvas>'; canvas = root.firstChild; g = canvas.getContext('2d');
+      world = { t: 0, score: 0, lanterns: [], nextId: 1, spawnIn: 0.5 }; pos = {}; seen = {}; sendIn = worldIn = sent = 0; me = { x: 0.5, y: 0.5 };       // setup runs at every start (a new match, or a seat coming back)
+      canvas.addEventListener('pointermove', function (e) { if (e.buttons) { var r = canvas.getBoundingClientRect(); me.x = clamp((e.clientX - r.left) / r.width); me.y = clamp((e.clientY - r.top) / r.height); } });
+      if (wired) return; wired = true;
+      function key(e, down) {
+        var k = ({ ArrowLeft: 'l', a: 'l', A: 'l', ArrowRight: 'r', d: 'r', D: 'r', ArrowUp: 'u', w: 'u', W: 'u', ArrowDown: 'd', s: 'd', S: 'd' })[e.key];
+        if (k) { keys[k] = down; e.preventDefault(); }
+      }
+      window.addEventListener('keydown', function (e) { key(e, true); }); window.addEventListener('keyup', function (e) { key(e, false); });
+      window.addEventListener('blur', function () { keys = {}; });
+    },
+    tick: function (dt, api) {
+      me.x = clamp(me.x + ((keys.r ? 1 : 0) - (keys.l ? 1 : 0)) * SPEED * dt); me.y = clamp(me.y + ((keys.d ? 1 : 0) - (keys.u ? 1 : 0)) * SPEED * dt);
+      if (api.over) return;
+      if (api.isHost) {
+        pos[api.seat] = { x: me.x, y: me.y };
+        step(world, dt, pos);
+        worldIn -= dt;
+        if (worldIn <= 0) { worldIn = 1 / 15; api.send('world', { t: +world.t.toFixed(2), score: world.score, lanterns: world.lanterns, players: Object.keys(pos).map(function (s) { return { s: +s, x: +pos[s].x.toFixed(3), y: +pos[s].y.toFixed(3) }; }) }, undefined, 'world'); }
+        if (world.t >= DURATION) api.finish(result());
+      } else if (api.hostGone) {                                           // the host left and we chose to go on alone
+        step(world, dt, { me: me });
+        if (world.t >= DURATION) api.finish(result());
+      } else {
+        sendIn -= dt;
+        if (sendIn <= 0) { sendIn = 1 / 15; api.send('pos', { n: ++sent, x: +me.x.toFixed(3), y: +me.y.toFixed(3) }, undefined, 'pos'); }
+      }
+    },
+    onMessage: function (type, data, from, api) {
+      if (type === 'pos' && api.isHost && data) { pos[from] = { x: clamp(+data.x || 0), y: clamp(+data.y || 0) }; remember(from, (+data.n || 0) / 15, pos[from].x, pos[from].y); }
+      if (type === 'world' && !api.isHost && data) {
+        world.t = data.t; world.score = data.score; world.lanterns = data.lanterns;
+        data.players.forEach(function (p) { if (p.s !== api.seat) remember(p.s, data.t, p.x, p.y); });
+      }
+    },
+    onPeer: function (seat, what) { if (what === 'left') { delete pos[seat]; delete seen[seat]; } },
+    onHostLeft: function () { return true; },                                // go on alone with the lanterns we know
+    draw: function (api) {
+      var w = canvas.width = canvas.clientWidth, h = canvas.height = canvas.clientHeight;
+      g.fillStyle = '#1b1f3a'; g.fillRect(0, 0, w, h);
+      var r = Math.max(8, Math.min(w, h) * 0.03);
+      world.lanterns.forEach(function (l) { g.fillStyle = '#ffd98a'; g.beginPath(); g.arc(l.x * w, l.y * h, r * 0.7, 0, 7); g.fill(); g.strokeStyle = 'rgba(255,217,138,.35)'; g.lineWidth = 6; g.stroke(); });
+      var now = performance.now();
+      api.seats.forEach(function (s) {
+        if (s.seat === api.seat) return;
+        var q = seen[s.seat]; if (!q || !q.a.length) return;
+        var pt = where(q, now), x = pt.x, y = pt.y;
+        if (api.drawn) api.drawn(s.seat, x, y);
+        g.fillStyle = COLORS[s.seat % COLORS.length]; g.beginPath(); g.arc(x * w, y * h, r, 0, 7); g.fill();
+        g.fillStyle = '#eef0f5'; g.font = '13px system-ui,sans-serif'; g.textAlign = 'center'; g.fillText(s.name, x * w, y * h - r - 6);
+      });
+      g.fillStyle = COLORS[api.seat % COLORS.length]; g.beginPath(); g.arc(me.x * w, me.y * h, r, 0, 7); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
+      g.fillStyle = '#eef0f5'; g.font = '600 18px system-ui,sans-serif'; g.textAlign = 'left';
+      g.fillText(T(Z.score) + ' ' + world.score + '    ' + T(Z.left) + ' ' + Math.max(0, Math.ceil(DURATION - world.t)), 14, 28);
+      g.font = '14px system-ui,sans-serif'; g.fillStyle = '#9aa3b5'; g.fillText(api.hostGone ? T(Z.alone) : T(Z.help), 14, h - 14);
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "1.0.0": {
+    "sha256": "51eca684c016e633249d75306973ac46f84b317cdcca2d32e53bcd3ce201efac",
+    "status": "released",
+    "connectOrigins": [
+      "wss://game-relay-staging.irisgo.xyz"
+    ]
+  }
+}

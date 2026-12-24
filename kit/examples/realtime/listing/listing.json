@@ -1,0 +1,54 @@
+{
+  "id": "sky-baskets",
+  "version": "1.0.0",
+  "name": {
+    "zh-TW": "天降籃子",
+    "en": "Sky Baskets"
+  },
+  "tagline": {
+    "zh-TW": "大家一起用籃子接寶石，別讓石頭砸到",
+    "en": "Catch the falling gems together and dodge the rocks"
+  },
+  "description": {
+    "zh-TW": "示範用的多人即時合作遊戲。每位玩家控制一個籃子，一起接住從天上掉下來的寶石，接到石頭隊伍會少一條命。撐過 90 秒就過關。可以單人玩，也可以開房間，2 到 4 個人一起玩。",
+    "en": "A sample real-time co-op multiplayer game. Each player moves a basket and the team catches falling gems together; catching a rock costs the team a life. Survive 90 seconds to win. Play alone, or open a room for 2 to 4 people."
+  },
+  "madeBy": "IrisGo",
+  "players": {
+    "min": 1,
+    "max": 4
+  },
+  "network": "friends",
+  "multiplayer": {
+    "kind": "realtime",
+    "kit": "1.0.0"
+  },
+  "input": [
+    "keyboard",
+    "mouse"
+  ],
+  "icon": "icon.png",
+  "cover": {
+    "file": "cover.png",
+    "alt": {
+      "zh-TW": "大廳畫面：房間代碼、三位玩家的座位和開始按鈕",
+      "en": "Lobby: the room code, three seated players and the start button"
+    }
+  },
+  "screenshots": [
+    {
+      "file": "shot-1.png",
+      "alt": {
+        "zh-TW": "遊戲進行中：三個籃子在畫面底部，寶石和灰色石頭從上方落下",
+        "en": "Mid-game: three baskets along the bottom while gems and grey rocks fall from the top"
+      }
+    },
+    {
+      "file": "shot-2.png",
+      "alt": {
+        "zh-TW": "結算畫面：遊戲結束的訊息和再玩一次、離開兩個按鈕",
+        "en": "End of the game: a game-over message with play-again and leave buttons"
+      }
+    }
+  ]
+}

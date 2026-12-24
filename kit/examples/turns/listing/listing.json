@@ -1,0 +1,54 @@
+{
+  "id": "tide-cards",
+  "version": "1.0.0",
+  "name": {
+    "zh-TW": "潮汐牌局",
+    "en": "Tide Cards"
+  },
+  "tagline": {
+    "zh-TW": "同時出牌，沒人撞牌的最小牌拿走獎勵",
+    "en": "Everyone plays at once; the lowest card nobody else played wins"
+  },
+  "description": {
+    "zh-TW": "示範用的多人回合制遊戲。每輪大家同時暗中選一張牌，一起翻開：沒有人和你出一樣、而且最小的那張牌，拿走本輪獎勵。可以單人對電腦，也可以開房間，2 到 4 個人一起玩。",
+    "en": "A sample turn-based multiplayer game. Each round everyone secretly picks one card and all are revealed together: the lowest card that nobody else played wins the prize. Play alone against the computer, or open a room for 2 to 4 people."
+  },
+  "madeBy": "IrisGo",
+  "players": {
+    "min": 1,
+    "max": 4
+  },
+  "network": "friends",
+  "multiplayer": {
+    "kind": "turns",
+    "kit": "1.0.0"
+  },
+  "input": [
+    "mouse",
+    "touch"
+  ],
+  "icon": "icon.png",
+  "cover": {
+    "file": "cover.png",
+    "alt": {
+      "zh-TW": "大廳畫面：房間代碼、三位玩家的座位和開始按鈕",
+      "en": "Lobby: the room code, three seated players and the start button"
+    }
+  },
+  "screenshots": [
+    {
+      "file": "shot-1.png",
+      "alt": {
+        "zh-TW": "出牌畫面：深藍底上方是本輪獎勵和三位玩家的分數，下方是六張手牌",
+        "en": "Playing a round: the prize and three players' scores on top of a dark blue screen, six hand cards below"
+      }
+    },
+    {
+      "file": "shot-2.png",
+      "alt": {
+        "zh-TW": "結算畫面：遊戲結束的訊息和再玩一次、離開兩個按鈕",
+        "en": "End of the game: a game-over message with play-again and leave buttons"
+      }
+    }
+  ]
+}

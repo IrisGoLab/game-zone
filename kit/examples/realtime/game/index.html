@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>天降籃子 / Sky Baskets</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { --ir-bg: #12263d; --ir-card: #1d3b5c; --ir-accent: #ffd166; --ir-accent-fg: #2b2000; }
+  #stage { position: relative; width: 100%; height: 100%; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  /* build number: bottom right of the table-opening / lobby screens, hidden while a match is on and on the end card. game/build.js is made by tools/build-number.mjs */
+  #irisgo-build { position: fixed; right: 10px; bottom: 6px; z-index: 5; font: 11px/1.2 system-ui, sans-serif; color: #fff; opacity: .75; text-shadow: 0 0 3px rgba(0,0,0,.7); pointer-events: none; user-select: none; }
+  body:has(.ir-root[data-ir-phase=playing]) #irisgo-build, body:has(.ir-root[data-ir-phase=over]) #irisgo-build { display: none; }
+</style>
+</head>
+<body>
+<div id="irisgo-build" aria-hidden="true"></div>
+<script src="build.js"></script>
+<script>(function () { var b = window.IRISGO_BUILD, e = document.getElementById("irisgo-build"); if (b && e) e.textContent = "v" + b.version + " (" + b.build + ")"; })();</script>
+<script src="irisgo-room.js"></script>
+<script>
+// Sky Baskets: everybody carries a basket along the bottom and the team catches the falling gems together.
+// Rocks cost the team a life. The WORLD (items, lives, score) runs on the host's page in world.update.
+// Your OWN basket runs on your page (own.update), so it moves the moment you press a key, even over a slow link.
+// draw() only draws: it never changes the game.
+(function () {
+  var T = IrisGoRoom.t;
+  var DURATION = 90, LIVES = 5, HALF = 0.075;            // seconds, team lives, half the basket width (0..1 across)
+  var Z = {
+    score: { zh: '分數', en: 'Score' }, lives: { zh: '生命', en: 'Lives' }, time: { zh: '剩餘', en: 'Left' },
+    help: { zh: '← → 或 A D 移動，也可以按住滑鼠左右拖。接寶石，躲石頭。P 暫停。', en: 'Move with ← → or A D, or drag the mouse sideways. Catch gems, dodge rocks. P pauses.' }
+  };
+
+  // ---- the world: runs on the host only ----
+  var World = {
+    create: function (o) {
+      return { t: 0, lives: LIVES, score: 0, items: [], nextId: 1, spawnIn: 1, rng: o.rng('items'),
+               players: o.seats.map(function (s) { return { seat: s.seat, x: 0.5 }; }) };
+    },
+    update: function (w, dt, inputs, emit) {
+      if (w.lives <= 0 || w.t >= DURATION) return;
+      w.t += dt;
+      w.players.forEach(function (p) { var i = inputs[p.seat]; if (i && i.me && typeof i.me.x === 'number') p.x = Math.max(0, Math.min(1, i.me.x)); });
+      w.spawnIn -= dt;
+      if (w.spawnIn <= 0) {
+        w.spawnIn = Math.max(0.3, 0.95 - w.t * 0.007);
+        w.items.push({ id: w.nextId++, x: 0.04 + w.rng.next() * 0.92, y: 0, rock: w.rng.next() < 0.22 });
+      }
+      var speed = 0.3 + w.t * 0.0035;
+      w.items.forEach(function (it) { it.y += speed * dt; });
+      w.items = w.items.filter(function (it) {
+        if (it.y < 0.9) return true;
+        var hit = w.players.some(function (p) { return Math.abs(p.x - it.x) < HALF + 0.02; });
+        if (hit && it.y < 1.02) { if (it.rock) { w.lives--; emit('hit', { x: it.x }); } else { w.score++; emit('catch', { x: it.x }); } return false; }
+        if (it.y >= 1.02) { if (!it.rock) emit('miss', { x: it.x }); return false; }
+        return true;
+      });
+    },
+    snapshot: function (w) {
+      return { left: Math.max(0, Math.ceil(DURATION - w.t)), lives: w.lives, score: w.score,
+               items: w.items.map(function (i) { return { id: i.id, x: +i.x.toFixed(3), y: +i.y.toFixed(3), r: i.rock ? 1 : 0 }; }),
+               players: w.players.map(function (p) { return { seat: p.seat, x: +p.x.toFixed(3) }; }) };
+    },
+    isOver: function (w) { return w.lives <= 0 || w.t >= DURATION; },
+    result: function (w) {
+      return { summary: w.lives > 0 ? { zh: '撐過了 90 秒！寶石 ' + w.score + ' 顆', en: 'You made it through 90 s! ' + w.score + ' gems' }
+                                    : { zh: '生命用完了。寶石 ' + w.score + ' 顆', en: 'Out of lives. ' + w.score + ' gems' } };
+    }
+  };
+
+  // ---- input and your own basket ----
+  var keys = {}, wantX = null, meNow = null;       // wantX: where the mouse or finger is (0..1) while it is held down
+  addEventListener('keydown', function (e) { keys[e.key.toLowerCase()] = true; if (e.key.indexOf('Arrow') === 0) e.preventDefault(); });
+  addEventListener('keyup', function (e) { keys[e.key.toLowerCase()] = false; });
+  addEventListener('blur', function () { keys = {}; wantX = null; });
+  function readInput() {
+    var dx = ((keys.arrowright || keys.d) ? 1 : 0) - ((keys.arrowleft || keys.a) ? 1 : 0);
+    if (!dx && wantX !== null && meNow) { var diff = wantX - meNow.x; dx = Math.abs(diff) < 0.01 ? 0 : (diff > 0 ? 1 : -1); }
+    return { dx: dx };
+  }
+  var Own = {
+    create: function (seat, seats) { return { x: (seat + 1) / (seats.length + 1) }; },
+    update: function (me, dt, input) { me.x = Math.max(0, Math.min(1, me.x + (input.dx || 0) * 0.7 * dt)); return me; }
+  };
+
+  // ---- drawing ----
+  var cv, g, flash = 0, flashColor = '#fff', audio = null;
+  function beep(f) {
+    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); var o = audio.createOscillator(), v = audio.createGain(); o.frequency.value = f; v.gain.value = 0.04; o.connect(v); v.connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.08); } catch (e) { /* no sound is fine */ }
+  }
+  function setup(root) {
+    root.innerHTML = '<div id="stage"><canvas></canvas></div>';
+    cv = root.querySelector('canvas'); g = cv.getContext('2d');
+    function at(e) { var r = cv.getBoundingClientRect(); wantX = (e.clientX - r.left) / r.width; }
+    cv.addEventListener('pointerdown', function (e) { cv.setPointerCapture(e.pointerId); at(e); });
+    cv.addEventListener('pointermove', function (e) { if (wantX !== null) at(e); });
+    cv.addEventListener('pointerup', function () { wantX = null; });
+  }
+  function draw(prev, next, alpha, api) {
+    var r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(r.width * d)) { cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); }
+    var W = cv.width, H = cv.height; g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = '#12263d'; g.fillRect(0, 0, W, H);
+    var items = IrisGoRoom.lerpList(prev.items, next.items, alpha, { id: 'id', fields: ['x', 'y'] });
+    var baseY = H * 0.9;
+    items.forEach(function (it) {
+      var x = it.x * W, y = it.y * baseY * 1.0, s = Math.max(12, W * 0.018);
+      g.fillStyle = it.r ? '#8a8f98' : '#7be0d6'; g.beginPath();
+      if (it.r) g.rect(x - s, y - s, s * 2, s * 2); else { g.moveTo(x, y - s * 1.2); g.lineTo(x + s, y); g.lineTo(x, y + s * 1.2); g.lineTo(x - s, y); g.closePath(); }
+      g.fill();
+    });
+    var pl = IrisGoRoom.lerpList(prev.players, next.players, alpha, { id: 'seat', fields: ['x'] });
+    api.seats.forEach(function (s, i) {
+      var p = pl.filter(function (q) { return q.seat === s.seat; })[0]; if (!p) return;
+      var x = (s.seat === api.seat && api.me ? api.me.x : p.x) * W;          // your own basket: your page's value, drawn at once
+      var w = HALF * 2 * W, y = H * 0.93;
+      g.fillStyle = s.seat === api.seat ? '#ffd166' : ['#ef8354', '#9d8df1', '#6bd68a', '#f06595'][s.seat % 4];
+      g.fillRect(x - w / 2, y, w, H * 0.022);
+      g.fillStyle = '#ffffffcc'; g.font = Math.round(H * 0.03) + 'px sans-serif'; g.textAlign = 'center'; g.fillText(s.name, x, y + H * 0.06);
+    });
+    g.fillStyle = '#fff'; g.font = 'bold ' + Math.round(H * 0.04) + 'px sans-serif'; g.textAlign = 'left';
+    g.fillText(T(Z.score) + ' ' + next.score + '   ' + T(Z.lives) + ' ' + new Array(Math.max(0, next.lives) + 1).join('\u2665') + '   ' + T(Z.time) + ' ' + next.left, W * 0.02, H * 0.06);
+    g.font = Math.round(H * 0.026) + 'px sans-serif'; g.fillStyle = '#ffffffaa'; g.fillText(T(Z.help), W * 0.02, H * 0.105);
+    if (flash > 0) { g.globalAlpha = flash; g.fillStyle = flashColor; g.fillRect(0, 0, W, H); g.globalAlpha = 1; flash = Math.max(0, flash - 0.04); }
+    meNow = api.me;
+  }
+
+  IrisGoRoom.start({
+    kind: 'realtime', id: 'sky-baskets', version: '1.0.0', title: { zh: '天降籃子', en: 'Sky Baskets' },
+    minPlayers: 1, maxPlayers: 4, hz: 30,
+    world: World, input: readInput, own: Own, setup: setup, draw: draw,
+    onEvent: function (name) { if (name === 'catch') beep(660); else if (name === 'hit') { beep(150); flash = 0.35; flashColor = '#ff4d4d'; } },
+    testInput: function (rand) { return { dx: rand() < 0.4 ? -1 : rand() < 0.7 ? 1 : 0 }; }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>潮汐牌局 / Tide Cards</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { --ir-bg: #0f2233; --ir-card: #183650; --ir-accent: #5fd3c4; --ir-accent-fg: #06201c; }
+  #app { padding: 14px; max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .prize { font-size: 22px; font-weight: 700; color: var(--ir-accent); }
+  .scores { display: flex; gap: 8px; flex-wrap: wrap; }
+  .sc { background: var(--ir-card); border-radius: 10px; padding: 6px 12px; font-size: 14px; }
+  .sc.done { outline: 2px solid var(--ir-accent); }
+  .hand { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin: 10px 0; }
+  .card { width: 64px; height: 88px; border-radius: 10px; border: 2px solid var(--ir-accent); background: var(--ir-card); color: var(--ir-fg);
+          font: 700 28px var(--ir-font); cursor: pointer; }
+  .card:hover:not([disabled]) { transform: translateY(-4px); }
+  .card.mine { background: var(--ir-accent); color: var(--ir-accent-fg); }
+  .card[disabled] { opacity: .55; cursor: default; }
+  .msg { text-align: center; color: var(--ir-muted); min-height: 24px; }
+  .last { background: var(--ir-card); border-radius: 12px; padding: 10px 14px; font-size: 14px; }
+  /* build number: bottom right of the table-opening / lobby screens, hidden while a match is on and on the end card. game/build.js is made by tools/build-number.mjs */
+  #irisgo-build { position: fixed; right: 10px; bottom: 6px; z-index: 5; font: 11px/1.2 system-ui, sans-serif; color: #fff; opacity: .75; text-shadow: 0 0 3px rgba(0,0,0,.7); pointer-events: none; user-select: none; }
+  body:has(.ir-root[data-ir-phase=playing]) #irisgo-build, body:has(.ir-root[data-ir-phase=over]) #irisgo-build { display: none; }
+</style>
+</head>
+<body>
+<div id="irisgo-build" aria-hidden="true"></div>
+<script src="build.js"></script>
+<script>(function () { var b = window.IRISGO_BUILD, e = document.getElementById("irisgo-build"); if (b && e) e.textContent = "v" + b.version + " (" + b.build + ")"; })();</script>
+<script src="rules.js"></script>
+<script src="irisgo-room.js"></script>
+<script>
+// Tide Cards: the whole game on top of the kit. The rules are in rules.js; this file only draws.
+(function () {
+  var T = IrisGoRoom.t;
+  var Z = {
+    prize: { zh: '本輪獎勵', en: 'Prize' }, carry: { zh: '（含上輪累積 {n}）', en: '(includes {n} carried over)' },
+    round: { zh: '第 {a} / {b} 輪', en: 'Round {a} of {b}' }, pick: { zh: '選一張牌。沒有人跟你出一樣的牌時，最小的牌拿走獎勵。', en: 'Pick a card. The lowest card nobody else played wins the prize.' },
+    waiting: { zh: '等 {names} 出牌…', en: 'Waiting for {names}…' }, picked: { zh: '你出了 {c}，等其他人…', en: 'You played {c}. Waiting for the others…' },
+    last: { zh: '上一輪', en: 'Last round' }, won: { zh: '{name} 拿到 {p} 分', en: '{name} won {p}' }, nobody: { zh: '沒有唯一的牌，{p} 分留到下一輪', en: 'No unique card. {p} carries over' },
+    sec: { zh: '{n} 秒', en: '{n} s' }, you: { zh: '你', en: 'you' }
+  };
+  function z(k, v) { var s = T(Z[k]); for (var x in v) s = s.replace('{' + x + '}', v[x]); return s; }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+  var timerEl = null, apiRef = null, ticker = 0;
+  function draw(root, v, api) {
+    apiRef = api;
+    var names = api.seats.map(function (s) { return s.name; });
+    root.innerHTML = '';
+    var app = el('div'); app.id = 'app'; root.appendChild(app);
+    var top = el('div', 'top'), left = el('div');
+    left.appendChild(el('div', '', z('round', { a: v.round, b: v.rounds })));
+    left.appendChild(el('div', 'prize', z('prize') + ' ' + (v.prize + v.carry) + (v.carry ? ' ' + z('carry', { n: v.carry }) : '')));
+    top.appendChild(left);
+    var sc = el('div', 'scores');
+    v.scores.forEach(function (s, i) { sc.appendChild(el('div', 'sc' + (v.chosen[i] && !v.over ? ' done' : ''), (names[i] || ('#' + (i + 1))) + (i === v.seat ? ' (' + z('you') + ')' : '') + ': ' + s)); });
+    top.appendChild(sc); app.appendChild(top);
+
+    var hand = el('div', 'hand');
+    v.hand.forEach(function (c) {
+      var b = el('button', 'card' + (c === v.myPick ? ' mine' : ''), String(c)); b.type = 'button';
+      b.disabled = !api.waiting || v.myPick !== null;
+      b.addEventListener('click', function () { api.choose({ card: c }); });
+      hand.appendChild(b);
+    });
+    app.appendChild(hand);
+
+    var wait = [];
+    v.chosen.forEach(function (d, i) { if (!d) wait.push(names[i]); });
+    var msg = el('div', 'msg');
+    if (v.over) msg.textContent = '';
+    else if (v.myPick !== null) msg.textContent = z('picked', { c: v.myPick }) + (wait.length ? ' ' + z('waiting', { names: wait.join(', ') }) : '');
+    else msg.textContent = z('pick');
+    app.appendChild(msg);
+    timerEl = el('div', 'msg'); app.appendChild(timerEl);
+
+    if (v.last) {
+      var l = el('div', 'last');
+      l.appendChild(el('div', '', z('last') + ': ' + v.last.cards.map(function (c, i) { return (names[i] || '#' + (i + 1)) + ' ' + c; }).join('  ·  ')));
+      l.appendChild(el('div', '', v.last.winner === null ? z('nobody', { p: v.last.prize }) : z('won', { name: names[v.last.winner], p: v.last.prize })));
+      app.appendChild(l);
+    }
+    clearInterval(ticker);
+    ticker = setInterval(function () { var d = apiRef.deadline; if (timerEl) timerEl.textContent = (d != null && apiRef.waiting) ? z('sec', { n: Math.ceil(d / 1000) }) : ''; }, 250);
+  }
+
+  IrisGoRoom.start({
+    kind: 'turns', id: 'tide-cards', version: '1.0.0', title: { zh: '潮汐牌局', en: 'Tide Cards' },
+    minPlayers: 1, maxPlayers: 4, soloSeats: 3,
+    rules: TideRules, draw: draw
+  });
+})();
+</script>
+</body>
+</html>

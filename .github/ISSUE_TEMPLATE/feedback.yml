@@ -1,0 +1,34 @@
+name: Feedback / 意見
+description: Tell us about a problem or an idea. This form is public. / 回報問題或想法，這份表單是公開的。
+title: "[Feedback] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This form is public.** Anyone can see what you write here and your GitHub name. Please don't include your email, phone number, address, passwords or anyone's private information. If you suggest an idea, we can use it without paying you.
+
+        **這份表單是公開的**，任何人都看得到你寫的內容和你的 GitHub 名稱。請不要寫 email、電話、地址、密碼或任何人的私人資料。如果你提了點子，我們可以免費使用。
+  - type: dropdown
+    id: about
+    attributes:
+      label: What is this about? / 關於哪一個？
+      options:
+        - Taiwanese mahjong / 台灣麻將
+        - The kit or the guide / 多人遊戲範本或指南
+        - Something else / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, or what would you like? / 發生什麼事，或你希望怎樣？
+      description: For a problem, tell us what you did just before it. / 如果是問題，請寫發生前你做了什麼。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version, if you see one / 版本號（看得到的話）
+      placeholder: v1.1.0 (2026122401)
+    validations:
+      required: false

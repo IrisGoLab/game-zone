@@ -1,0 +1,54 @@
+{
+  "id": "lantern-field",
+  "version": "1.0.0",
+  "name": {
+    "zh-TW": "燈籠田",
+    "en": "Lantern Field"
+  },
+  "tagline": {
+    "zh-TW": "大家在同一片田裡走動，一起撿燈籠",
+    "en": "Walk around one field together and pick up lanterns"
+  },
+  "description": {
+    "zh-TW": "示範用的多人自訂訊息遊戲。每位玩家在同一片田裡走動，一起撿起隨機出現的燈籠，限時 20 秒。可以單人玩，也可以開房間，2 到 4 個人一起玩。房主離開時，其他玩家可以自己繼續撿。",
+    "en": "A sample multiplayer game with its own messages (kind custom). Everybody walks around one field and the team picks up lanterns that appear at random, for 20 seconds. Play alone, or open a room for 2 to 4 people. If the host leaves, the others can keep picking on their own."
+  },
+  "madeBy": "IrisGo",
+  "players": {
+    "min": 1,
+    "max": 4
+  },
+  "network": "friends",
+  "multiplayer": {
+    "kind": "custom",
+    "kit": "1.0.0"
+  },
+  "input": [
+    "keyboard",
+    "mouse"
+  ],
+  "icon": "icon.png",
+  "cover": {
+    "file": "cover.png",
+    "alt": {
+      "zh-TW": "大廳畫面：房間代碼、三位玩家的座位和開始按鈕",
+      "en": "Lobby: the room code, three seated players and the start button"
+    }
+  },
+  "screenshots": [
+    {
+      "file": "shot-1.png",
+      "alt": {
+        "zh-TW": "遊戲進行中：三個彩色圓點在深藍色的田裡走動，黃色燈籠散在各處",
+        "en": "Mid-game: three coloured dots walking on a dark blue field with yellow lanterns scattered around"
+      }
+    },
+    {
+      "file": "shot-2.png",
+      "alt": {
+        "zh-TW": "結算畫面：團隊撿到的燈籠數和再玩一次、離開兩個按鈕",
+        "en": "End of the game: the number of lanterns the team picked up with play-again and leave buttons"
+      }
+    }
+  ]
+}
